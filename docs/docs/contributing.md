@@ -19,8 +19,10 @@ purview-dlp-export/
     Overview.Tests.ps1        # tests for Export-DlpOverviewMarkdown
     Detail.Tests.ps1          # tests for Export-DlpDetailMarkdown
     Matrix.Tests.ps1          # tests for Export-DlpMatrixCsv
+    Inventory.Tests.ps1       # tests for Get-DlpInventory (mocked Purview cmdlets)
+    Tenant.Tests.ps1          # tests for Get-TenantNameFromUpn
     Entrypoint.Tests.ps1      # tests for entrypoint wiring
-    Ps51Compat.Tests.ps1      # guard: no PS 6+ -AsHashtable in .psm1 files
+    Ps51Compat.Tests.ps1      # guard: no PS 6+ -AsHashtable, ASCII-only source
     fixtures/
       raw-purview-sample.json    # synthetic Purview inventory (all rule types)
       expected-overview.md       # locked overview Markdown snapshot (LF)
@@ -37,28 +39,30 @@ purview-dlp-export/
 
 ```powershell
 Invoke-Pester ./tests
-# Expected: Tests Passed: 87
+# Expected: Failed: 0
 ```
 
 Tests are fixture-driven and require no live Purview connection - all tests run against synthetic inputs in `tests/fixtures/`.
 
 The test suite covers:
 
-- `ConvertTo-NormalisedBaseline` - idempotency, byte-stability, volatile-field stripping, sort order, orphan annotation, semantics preservation.
-- `Export-DlpBaselineJson` - file is written, meta sidecar fields are correct, UTF-8 no BOM.
-- `ConvertTo-DlpView` - shape, policy sort order, workload/mode mapping, condition/action rendering.
+- `ConvertTo-NormalisedBaseline` (`Normalise.Tests.ps1`, the bulk of the suite) - idempotency, byte-stability, volatile-field stripping, name backfill, sort order, orphan annotation, semantics preservation.
+- `Export-DlpBaselineJson` - file is written, meta sidecar fields are correct, UTF-8 no BOM, the same JSON body on two runs with the same input (the body strings are compared; the meta sidecar differs per run).
+- `ConvertTo-DlpView` - shape, policy sort order, workload/mode mapping, and the plain-English interpretation (confidence, instance counts, actions and orphan rendering from the fixture; scope from a policy built inline in the test).
+- `Get-DlpInventory` (`Inventory.Tests.ps1`) - runs against globally-stubbed, module-scope-mocked Purview cmdlets: one bulk catalogue fetch per catalogue, name resolution, true-orphan handling, and fetch-failure propagation.
+- `Get-TenantNameFromUpn` (`Tenant.Tests.ps1`) - the `onmicrosoft.com` label is preferred (including a mixed-case suffix and a multi-label domain), with a fallback to the first domain label for vanity domains.
 - `Export-DlpOverviewMarkdown` - file written, table contents, UTF-8 no BOM, byte-stability, snapshot match.
-- `Export-DlpDetailMarkdown` - file written, confidence/instance-count rendering, orphan reference, byte-stability, snapshot match.
-- `Export-DlpMatrixCsv` - file written, header columns, row count, byte-stability, snapshot match.
-- Entrypoint wiring - references all three new emitters, does not call retired `Export-DlpBaselineMarkdown`.
-- PS 5.1 compat guard - no `.psm1` file uses `ConvertFrom-Json -AsHashtable`.
+- `Export-DlpDetailMarkdown` - file written, confidence/instance-count rendering, orphan reference, UTF-8 no BOM, byte-stability, snapshot match.
+- `Export-DlpMatrixCsv` - file written, header columns, row count, UTF-8 no BOM, byte-stability, snapshot match.
+- Entrypoint wiring - a source grep that the entrypoint references all three new emitters and does not call retired `Export-DlpBaselineMarkdown`. The entrypoint itself needs a live tenant, so it cannot be run in tests.
+- PS 5.1 compat guard - no `.psm1` file uses `ConvertFrom-Json -AsHashtable`, and every parsed PowerShell file (`src/`, `scripts/`, `tests/*.ps1`) contains only ASCII bytes.
 
 ## How the snapshot fixtures work
 
 `tests/fixtures/expected-overview.md`, `expected-detail.md`, and `expected-matrix.csv` are locked snapshots. If you change an emitter in a way that alters its output, regenerate the relevant snapshot:
 
 ```powershell
-# From repo root:
+# From repo root - a fixed DateStamp keeps the filenames predictable:
 pwsh -NoProfile -Command {
     Import-Module ./src/PurviewDlpExport.psd1 -Force
     Import-Module ./src/PurviewDlpRender.psm1 -Force
@@ -77,17 +81,18 @@ After regenerating, review the diff carefully - any change to a snapshot is a ch
 
 ## LF line-ending policy
 
-`.gitattributes` locks `tests/fixtures/expected-overview.md`, `expected-detail.md`, and `expected-matrix.csv` to LF line endings. All emitters normalise CRLF→LF at write time (`StringBuilder.AppendLine` emits `Environment.NewLine`, which is CRLF on Windows; the shared `Write-NoBomLf` helper in `PurviewDlpRender.psm1` replaces it). This means snapshots are byte-identical across OS.
+`.gitattributes` locks `tests/fixtures/expected-overview.md`, `expected-detail.md`, and `expected-matrix.csv` to LF line endings. All emitters normalise CRLF→LF at write time (`StringBuilder.AppendLine` and `ConvertTo-Json` emit CRLF on Windows; the `Write-NoBomLf` helper replaces it; each module carries its own copy to stay standalone). This means snapshots are byte-identical across OS.
 
 Do not remove the `.gitattributes` entries for these fixtures - doing so will cause snapshot tests to fail on Windows.
 
 ## CI
 
-Three workflows (none require live-tenant access):
+Four workflows (none require live-tenant access):
 
-- **`test.yml`** - Pester matrix on `ubuntu-latest`, `macos-latest`, `windows-latest`. All 87 tests run on every push.
+- **`test.yml`** - Pester matrix on `ubuntu-latest`, `macos-latest`, `windows-latest`, plus a parse-check of `src/PurviewDlpExport.psm1` and the entrypoint script. The full suite runs on every pull request and every push to `main`.
 - **`lint.yml`** - Super-Linter (PSScriptAnalyzer, yamllint, markdownlint, gitleaks, actions-lint) via `LukeEvansTech/shared-workflows`.
 - **`docs.yml`** - Builds this documentation site and deploys to GitHub Pages on pushes to `main` that touch `docs/**`.
+- **`docs-standard-check.yml`** - Zensical drift check on pull requests that touch the docs, the workflows, or the Renovate and markdownlint configuration.
 
 ## Local lint check
 
@@ -109,7 +114,7 @@ Follow the existing conventions:
 - **`[OutputType(...)]`** attribute on every function - required by the linter settings.
 - **`[CmdletBinding()]`** - all functions use it; keeps `Set-StrictMode -Version Latest` happy with advanced function binding.
 - Add a `Describe` block in the appropriate `.Tests.ps1` file - at minimum test the happy path and an edge case.
-- Export the new function in the `Export-ModuleMember` call at the bottom of `PurviewDlpExport.psm1`.
+- Export the new function in the `Export-ModuleMember` call at the bottom of the relevant `.psm1`. A function in `PurviewDlpExport.psm1` must also be added to `FunctionsToExport` in `PurviewDlpExport.psd1`, because the entrypoint imports through the manifest.
 
 ## Adding new volatile fields
 
