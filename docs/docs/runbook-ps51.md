@@ -9,6 +9,14 @@ Run this after any meaningful change to the impure boundary (`Connect-PurviewDlp
     The determinism check in step 6 must therefore run on the 5.1 machine. The verification commands below are PS-native (`Compare-Object`, `Select-String`) rather than
     the Bash `diff`/`grep` used elsewhere in the docs, because a hardened Windows box usually has no git-bash.
 
+## Delivering the tool to the target box
+
+Package the tool as a ZIP of `scripts/` and `src/` with the layout preserved (the entrypoint resolves `../src` relative to itself), plus a run guide. After extracting on the target box, run `Unblock-File` on the extracted files: Mark-of-the-Web blocks scripts that arrived in a downloaded ZIP.
+
+```powershell
+Get-ChildItem .\scripts, .\src -Recurse -File | Unblock-File
+```
+
 ## 0. Confirm you are on 5.1
 
 ```powershell
