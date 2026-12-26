@@ -146,14 +146,14 @@ function Get-ConditionReference {
             })
         }
         foreach ($ref in $refs) {
-            # An id-less item references nothing (a null Id would also crash the name-backfill
-            # hashtable lookup downstream).
             if ($null -eq $ref) { continue }
-            $id = Get-GuardedProperty -Object $ref -Name 'Id'
-            if (-not $id) { continue }
+            # Tenants return trainable classifiers with a Name and no Id, so either one is enough.
+            $id   = Get-GuardedProperty -Object $ref -Name 'Id'
+            $name = Get-GuardedProperty -Object $ref -Name 'Name'
+            if (-not $id -and -not $name) { continue }
             [PSCustomObject]@{
                 Id           = $id
-                Name         = Get-GuardedProperty -Object $ref -Name 'Name'
+                Name         = $name
                 IsLabel      = (Get-GuardedProperty -Object $ref -Name 'Type') -eq 'Sensitivity'
                 IsClassifier = (Get-GuardedProperty -Object $ref -Name 'Classifiertype') -eq 'MLModel'
                 Negated      = $Negated
@@ -214,7 +214,7 @@ function Resolve-AdvancedRuleReference {
         $copy['ContentContainsSensitiveInformation'] = @($expanded.Sits | ForEach-Object {
             $ref = [ordered]@{
                 Id   = $_.Id
-                Name = if ($SitNameById.ContainsKey($_.Id)) { $SitNameById[$_.Id] } else { $_.Name }
+                Name = if ($_.Id -and $SitNameById.ContainsKey($_.Id)) { $SitNameById[$_.Id] } else { $_.Name }
             }
             # Only written when true, so baselines without NOT groups keep their bytes.
             if ($_.Negated) { $ref['Negated'] = $true }
@@ -225,7 +225,7 @@ function Resolve-AdvancedRuleReference {
         $copy['HasSensitiveInformation'] = @($expanded.Labels | ForEach-Object {
             $ref = [ordered]@{
                 Id   = $_.Id
-                Name = if ($LabelNameById.ContainsKey($_.Id)) { $LabelNameById[$_.Id] } else { $_.Name }
+                Name = if ($_.Id -and $LabelNameById.ContainsKey($_.Id)) { $LabelNameById[$_.Id] } else { $_.Name }
                 Type = 'label'
             }
             if ($_.Negated) { $ref['Negated'] = $true }
@@ -316,7 +316,7 @@ function Get-DlpInventory {
         # Trainable classifiers are not in the SIT catalogue; the rule holds their only name. If
         # rules disagree, the lowest name wins so the result does not depend on fetch order.
         foreach ($c in $expanded.Sits) {
-            if (-not $c.IsClassifier -or -not $c.Name) { continue }
+            if (-not $c.IsClassifier -or -not $c.Id -or -not $c.Name) { continue }
             if (-not $sitNameById.ContainsKey([string]$c.Id) -or
                 [string]::CompareOrdinal($c.Name, $sitNameById[[string]$c.Id]) -lt 0) {
                 $sitNameById[[string]$c.Id] = $c.Name
@@ -431,6 +431,8 @@ function Add-OrphanAnnotation {
                     $raw[$p] = $_.PSObject.Properties[$p].Value
                 }
                 $raw['Orphan'] = ($KnownSitIds -notcontains $_.id)
+                # A reference with only a name has no id to resolve, so it cannot be an orphan.
+                if (-not $_.id -and (Get-GuardedProperty -Object $_ -Name 'Name')) { $raw['Orphan'] = $false }
                 $ref = [ordered]@{}
                 foreach ($k in ($raw.Keys | Sort-Object)) { $ref[$k] = $raw[$k] }
                 [PSCustomObject]$ref
@@ -447,6 +449,8 @@ function Add-OrphanAnnotation {
                 } else {
                     $raw['Orphan'] = ($KnownSitIds -notcontains $_.id)
                 }
+                # A reference with only a name has no id to resolve, so it cannot be an orphan.
+                if (-not $_.id -and (Get-GuardedProperty -Object $_ -Name 'Name')) { $raw['Orphan'] = $false }
                 $ref = [ordered]@{}
                 foreach ($k in ($raw.Keys | Sort-Object)) { $ref[$k] = $raw[$k] }
                 [PSCustomObject]$ref

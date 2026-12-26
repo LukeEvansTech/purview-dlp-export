@@ -356,6 +356,15 @@ Describe 'nested condition groups reach every rendered output' {
         )
     }
 
+    It 'keeps a trainable classifier that has a name but no Id' {
+        # The shape Get-DlpComplianceRule returns for classifiers.
+        $leaf = '{"ConditionName":"ContentContainsSensitiveInformation","Value":[{"Groups":[{"Sensitivetypes":[' +
+            '{"Name":"Healthcare","Classifiertype":"MLModel","confidencelevel":"High"},{"Id":"sit-a","Name":"raw"}]}]}]}'
+        $r = Get-RenderedRule (ConvertTo-GroupJson 'And' (ConvertTo-GroupJson 'Not' $leaf))
+        $r.Conditions | Should -Be @('SIT: NOT Healthcare (high confidence)', 'SIT: NOT SIT A')
+        $r.Refs[0].Orphan | Should -BeFalse
+    }
+
     It 'reads grouped Sensitivetypes inside a nested group' {
         $leaf = '{"ConditionName":"ContentContainsSensitiveInformation","Value":[{"groups":[{"Operator":"Or","name":"Default","sensitivetypes":[{"id":"sit-a","name":"raw","confidencelevel":"Low"}]}]}]}'
         $r = Get-RenderedRule (ConvertTo-GroupJson 'And' (ConvertTo-GroupJson 'Or' $leaf))

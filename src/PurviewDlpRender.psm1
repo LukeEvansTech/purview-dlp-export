@@ -98,7 +98,7 @@ function Get-ConditionItem {
 function Get-RuleDetectorDetail {
     # Builds a guarded id -> queue of "(confidence, instances)" lookup from a rule's raw AdvancedRule
     # JSON. One queue entry per occurrence, because the same SIT can sit in several groups with
-    # different thresholds. Items without an id are skipped. Returns an empty hashtable when there is
+    # different thresholds. An item without an id is keyed by its name. Returns an empty hashtable when there is
     # nothing usable; it is only an enrichment source, never the source of detector names.
     param([Parameter(Mandatory)] $Rule)
 
@@ -113,6 +113,7 @@ function Get-RuleDetectorDetail {
     foreach ($item in @(Get-ConditionItem -Node $parsed.Condition)) {
         if ($null -eq $item) { continue }
         $id = Get-GuardedProperty -Object $item -Name 'id'
+        if (-not $id) { $id = Get-GuardedProperty -Object $item -Name 'name' }
         if (-not $id) { continue }
         $detailParts = @()
         $conf = Format-Confidence -Level (Get-GuardedProperty -Object $item -Name 'confidencelevel')
@@ -151,9 +152,10 @@ function Get-RuleDetector {
             $id   = if ($sit.PSObject.Properties.Name -contains 'id') { $sit.id } else { $null }
             $name = $sit.Name
             if (-not $id -and -not $name) { continue }  # skip empty placeholder items
+            $key = if ($id) { $id } else { $name }
             if (-not $name) { $name = "<orphan id=$id>" }
             if ($sit.PSObject.Properties.Name -contains 'Negated' -and $sit.Negated) { $name = "NOT $name" }
-            $detail = if ($id -and $detailById.ContainsKey($id) -and $detailById[$id].Count -gt 0) { $detailById[$id].Dequeue() } else { '' }
+            $detail = if ($detailById.ContainsKey($key) -and $detailById[$key].Count -gt 0) { $detailById[$key].Dequeue() } else { '' }
             $detectors.Add([PSCustomObject]@{ Kind = 'SIT'; Name = $name; Detail = $detail })
         }
     }
@@ -165,9 +167,10 @@ function Get-RuleDetector {
             $name = $ref.Name
             if (-not $id -and -not $name) { continue }
             $kind = if ($type -eq 'label') { 'Label' } else { 'SIT' }
+            $key = if ($id) { $id } else { $name }
             if (-not $name) { $name = "<orphan id=$id>" }
             if ($ref.PSObject.Properties.Name -contains 'Negated' -and $ref.Negated) { $name = "NOT $name" }
-            $detail = if ($id -and $detailById.ContainsKey($id) -and $detailById[$id].Count -gt 0) { $detailById[$id].Dequeue() } else { '' }
+            $detail = if ($detailById.ContainsKey($key) -and $detailById[$key].Count -gt 0) { $detailById[$key].Dequeue() } else { '' }
             $detectors.Add([PSCustomObject]@{ Kind = $kind; Name = $name; Detail = $detail })
         }
     }
