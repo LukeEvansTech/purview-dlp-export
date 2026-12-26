@@ -286,7 +286,7 @@ Describe 'nested condition groups reach every rendered output' {
                 Rules            = @([PSCustomObject]@{ Name = 'R'; ParentPolicyName = 'P'; Mode = 'Enable'; Priority = 0
                         AdvancedRule = '{"Version":"1.0","Condition":' + $Condition + '}' })
                 ReferencedSits   = @([PSCustomObject]@{ Id = 'sit-a'; Name = 'SIT A' }, [PSCustomObject]@{ Id = 'sit-b'; Name = 'SIT B' })
-                ReferencedLabels = @([PSCustomObject]@{ Id = 'lab-1'; Name = 'Secret' })
+                ReferencedLabels = @([PSCustomObject]@{ Id = '11111111-1111-1111-1111-111111111111'; Name = 'Secret' })
             }
             $norm = (ConvertTo-NormalisedBaseline -Inventory $inv).Normalised
             $view = ConvertTo-DlpView -Normalised $norm
@@ -321,7 +321,7 @@ Describe 'nested condition groups reach every rendered output' {
 
     It 'marks detectors in a NOT group and keeps thresholds per occurrence' {
         # (A high 5+ OR B) AND NOT (label AND (A low 1+)) AND NOT NOT B
-        $label = '{"ConditionName":"ContentContainsSensitiveInformation","Value":[{"Groups":[{"Operator":"Or","Labels":[{"name":"lab-1","type":"Sensitivity"}]}]}]}'
+        $label = '{"ConditionName":"ContentContainsSensitiveInformation","Value":[{"Groups":[{"Operator":"Or","Labels":[{"name":"11111111-1111-1111-1111-111111111111","type":"Sensitivity"},{"name":"Public","type":"Sensitivity"}]}]}]}'
         $r = Get-RenderedRule (ConvertTo-GroupJson 'And' @(
                 (ConvertTo-GroupJson 'Or' @((ConvertTo-LeafJson 'sit-a' 'High' '5'), (ConvertTo-LeafJson 'sit-b' 'Medium' '2')))
                 (ConvertTo-GroupJson 'NOT' (ConvertTo-GroupJson 'And' @($label, (ConvertTo-LeafJson 'sit-a' 'Low' '1'))))
@@ -333,8 +333,9 @@ Describe 'nested condition groups reach every rendered output' {
             'SIT: NOT SIT A (low confidence, 1+ instances)'
             'SIT: SIT B (high confidence, 9+ instances)'
             'Label: NOT Secret'
+            'Label: NOT Public'
         )
-        $summary = 'SIT A, SIT B, NOT SIT A, NOT Secret'
+        $summary = 'SIT A, SIT B, NOT SIT A, NOT Secret, NOT Public'
         $r.Conditions | Should -Be $lines
         $r.Overview | Should -Match ([regex]::Escape("| $summary |"))
         $r.Detail | Should -Match ([regex]::Escape("- Detects: $summary"))
