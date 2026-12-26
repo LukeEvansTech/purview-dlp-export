@@ -63,6 +63,15 @@ function Format-Confidence {
     "$($Level.ToString().ToLower()) confidence"
 }
 
+function Get-GuardedProperty {
+    # StrictMode-safe, case-insensitive property read. Mirrors the helper in PurviewDlpExport.psm1
+    # (each module stays standalone).
+    param($Object, [string] $Name)
+    $prop = $Object.PSObject.Properties[$Name]
+    if ($null -ne $prop) { return $prop.Value }
+    $null
+}
+
 function Get-ConditionItem {
     # Emits every SIT/label item under one AdvancedRule condition node, walking nested groups in
     # document order: the same order in which the normaliser lists a rule's references.
@@ -71,19 +80,17 @@ function Get-ConditionItem {
     param($Node)
 
     if ($null -eq $Node) { return }
-    $p = $Node.PSObject.Properties.Name
-    if ($p -contains 'SubConditions') {
-        foreach ($sub in @($Node.SubConditions)) { Get-ConditionItem -Node $sub }
-    }
-    if ($p -notcontains 'ConditionName' -or $Node.ConditionName -ne 'ContentContainsSensitiveInformation') { return }
-    if ($p -notcontains 'Value') { return }
-    foreach ($item in @($Node.Value)) {
+    foreach ($sub in @(Get-GuardedProperty -Object $Node -Name 'SubConditions')) { Get-ConditionItem -Node $sub }
+
+    if ((Get-GuardedProperty -Object $Node -Name 'ConditionName') -ne 'ContentContainsSensitiveInformation') { return }
+    foreach ($item in @(Get-GuardedProperty -Object $Node -Name 'Value')) {
         if ($null -eq $item) { continue }
-        if ($item.PSObject.Properties.Name -notcontains 'Groups' -or $null -eq $item.Groups) { $item; continue }
-        foreach ($group in $item.Groups) {
-            foreach ($list in 'Labels', 'Sensitivetypes') {
-                if ($group.PSObject.Properties.Name -contains $list) { $group.$list }
-            }
+        $groups = $item.PSObject.Properties['Groups']
+        if ($null -eq $groups -or $null -eq $groups.Value) { $item; continue }
+        foreach ($group in $groups.Value) {
+            if ($null -eq $group) { continue }
+            Get-GuardedProperty -Object $group -Name 'Labels'
+            Get-GuardedProperty -Object $group -Name 'Sensitivetypes'
         }
     }
 }
@@ -104,17 +111,14 @@ function Get-RuleDetectorDetail {
     if ($null -eq $parsed.Condition) { return $detailById }
 
     foreach ($item in @(Get-ConditionItem -Node $parsed.Condition)) {
-        if ($null -eq $item -or $item.PSObject.Properties.Name -notcontains 'id') { continue }
-        $id = $item.id
+        if ($null -eq $item) { continue }
+        $id = Get-GuardedProperty -Object $item -Name 'id'
         if (-not $id) { continue }
         $detailParts = @()
-        if ($item.PSObject.Properties.Name -contains 'confidencelevel') {
-            $conf = Format-Confidence -Level $item.confidencelevel
-            if ($conf) { $detailParts += $conf }
-        }
-        $min = if ($item.PSObject.Properties.Name -contains 'mincount') { $item.mincount } else { $null }
-        $max = if ($item.PSObject.Properties.Name -contains 'maxcount') { $item.maxcount } else { $null }
-        $cnt = Format-InstanceCount -Min $min -Max $max
+        $conf = Format-Confidence -Level (Get-GuardedProperty -Object $item -Name 'confidencelevel')
+        if ($conf) { $detailParts += $conf }
+        $cnt = Format-InstanceCount -Min (Get-GuardedProperty -Object $item -Name 'mincount') `
+            -Max (Get-GuardedProperty -Object $item -Name 'maxcount')
         if ($cnt) { $detailParts += $cnt }
         if (-not $detailById.ContainsKey($id)) { $detailById[$id] = New-Object System.Collections.Queue }
         $detailById[$id].Enqueue($(if ($detailParts.Count -gt 0) { "($($detailParts -join ', '))" } else { '' }))

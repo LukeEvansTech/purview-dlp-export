@@ -10,9 +10,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - The export no longer crashes on rules whose conditions sit inside nested groups.
 - SITs and sensitivity labels inside nested condition groups, at any depth, now appear in the overview, detail and CSV outputs, in each rule's resolved references in the JSON body, and in `ReferencedSits`/`ReferencedLabels`. A rule with only nested detectors previously read `(no conditions)`.
-- SITs held in a condition's `Groups` as `Sensitivetypes` are now read; only `Labels` were before.
+- SITs held in a condition's `Groups` as `Sensitivetypes` are now read; only `Labels` were before. Trainable classifiers keep the name stored in the rule.
 - A detector inside a NOT group is shown as `NOT <name>` and carries `"Negated": true` in the JSON body.
-- A SIT used more than once in a rule now shows each occurrence's own confidence and instance count instead of the last one's, and is named once per rule in `Detects`.
+- A SIT used more than once in a rule now shows each occurrence's own confidence and instance count instead of the last one's, and `Detects` lists each distinct entry once (`X` and `NOT X` are distinct).
 
 The JSON body changes once for rules that use these shapes; re-runs are stable thereafter.
 

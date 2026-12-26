@@ -111,7 +111,9 @@ function Get-GuardedProperty {
     # the property is absent instead of throwing. Lookup is case-insensitive (PSObject rules),
     # so one name covers id/Id and name/Name variants.
     param($Object, [string] $Name)
-    if ($Object.PSObject.Properties.Name -contains $Name) { return $Object.$Name }
+    # Indexed lookup, because Properties.Name itself throws on an empty object ({}).
+    $prop = $Object.PSObject.Properties[$Name]
+    if ($null -ne $prop) { return $prop.Value }
     $null
 }
 
@@ -135,9 +137,10 @@ function Get-ConditionReference {
         if ($null -eq $item) { continue }
         # An item is a flat SIT, or a container whose Groups hold Labels and/or Sensitivetypes.
         $refs = @($item)
-        $groups = Get-GuardedProperty -Object $item -Name 'Groups'
-        if ($null -ne $groups) {
-            $refs = @(foreach ($group in $groups) {
+        $groups = $item.PSObject.Properties['Groups']
+        if ($null -ne $groups -and $null -ne $groups.Value) {
+            $refs = @(foreach ($group in $groups.Value) {
+                if ($null -eq $group) { continue }
                 Get-GuardedProperty -Object $group -Name 'Labels'
                 Get-GuardedProperty -Object $group -Name 'Sensitivetypes'
             })
@@ -149,10 +152,11 @@ function Get-ConditionReference {
             $id = Get-GuardedProperty -Object $ref -Name 'Id'
             if (-not $id) { continue }
             [PSCustomObject]@{
-                Id      = $id
-                Name    = Get-GuardedProperty -Object $ref -Name 'Name'
-                IsLabel = (Get-GuardedProperty -Object $ref -Name 'Type') -eq 'Sensitivity'
-                Negated = $Negated
+                Id           = $id
+                Name         = Get-GuardedProperty -Object $ref -Name 'Name'
+                IsLabel      = (Get-GuardedProperty -Object $ref -Name 'Type') -eq 'Sensitivity'
+                IsClassifier = (Get-GuardedProperty -Object $ref -Name 'Classifiertype') -eq 'MLModel'
+                Negated      = $Negated
             }
         }
     }
@@ -207,10 +211,11 @@ function Resolve-AdvancedRuleReference {
     }
 
     if ($expanded.Sits.Count -gt 0) {
+        # Trainable classifiers are not in the SIT catalogue, so they keep the name in the rule.
         $copy['ContentContainsSensitiveInformation'] = @($expanded.Sits | ForEach-Object {
             $ref = [ordered]@{
                 Id   = $_.Id
-                Name = if ($SitNameById.ContainsKey($_.Id)) { $SitNameById[$_.Id] } else { $_.Name }
+                Name = if (-not $_.IsClassifier -and $SitNameById.ContainsKey($_.Id)) { $SitNameById[$_.Id] } else { $_.Name }
             }
             # Only written when true, so baselines without NOT groups keep their bytes.
             if ($_.Negated) { $ref['Negated'] = $true }

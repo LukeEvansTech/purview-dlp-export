@@ -285,7 +285,7 @@ Describe 'nested condition groups reach every rendered output' {
                 Policies         = @([PSCustomObject]@{ Name = 'P'; Mode = 'Enable'; Enabled = $true; Priority = 0; Workload = 'Exchange' })
                 Rules            = @([PSCustomObject]@{ Name = 'R'; ParentPolicyName = 'P'; Mode = 'Enable'; Priority = 0
                         AdvancedRule = '{"Version":"1.0","Condition":' + $Condition + '}' })
-                ReferencedSits   = @([PSCustomObject]@{ Id = 'sit-a'; Name = 'SIT A' }, [PSCustomObject]@{ Id = 'sit-b'; Name = 'SIT B' })
+                ReferencedSits   = @([PSCustomObject]@{ Id = 'sit-a'; Name = 'SIT A' }, [PSCustomObject]@{ Id = 'sit-b'; Name = 'SIT B' }, [PSCustomObject]@{ Id = 'ml-1'; Name = $null })
                 ReferencedLabels = @([PSCustomObject]@{ Id = 'lab-1'; Name = 'Secret' })
             }
             $norm = (ConvertTo-NormalisedBaseline -Inventory $inv).Normalised
@@ -343,6 +343,23 @@ Describe 'nested condition groups reach every rendered output' {
         $r.Csv.Conditions | Should -Be ($lines -join '; ')
         $r.Refs[2].Negated | Should -BeTrue
         $r.Refs[0].PSObject.Properties.Name | Should -Not -Contain 'Negated'
+    }
+
+    It 'skips empty objects and pairs thresholds correctly around an empty Groups array' {
+        $empty = '{"ConditionName":"ContentContainsSensitiveInformation","Value":[{"id":"sit-a","mincount":"3","Groups":[]},{"Groups":[{},{"Sensitivetypes":[{}]}]},{}]}'
+        $r = Get-RenderedRule (ConvertTo-GroupJson 'And' @(
+                '{}', $empty, (ConvertTo-LeafJson 'sit-a' 'High' '5'), (ConvertTo-GroupJson 'Not' (ConvertTo-LeafJson 'sit-a' 'Low' '1'))
+            ))
+        $r.Conditions | Should -Be @(
+            'SIT: SIT A (high confidence, 5+ instances)'
+            'SIT: NOT SIT A (low confidence, 1+ instances)'
+        )
+    }
+
+    It 'keeps the name of a trainable classifier that the SIT catalogue cannot resolve' {
+        $leaf = '{"ConditionName":"ContentContainsSensitiveInformation","Value":[{"Groups":[{"Sensitivetypes":[{"Id":"ml-1","Name":"Resumes","Classifiertype":"MLModel"}]}]}]}'
+        $r = Get-RenderedRule (ConvertTo-GroupJson 'And' (ConvertTo-GroupJson 'Or' $leaf))
+        $r.Csv.Conditions | Should -Be 'SIT: Resumes'
     }
 
     It 'reads grouped Sensitivetypes inside a nested group' {
