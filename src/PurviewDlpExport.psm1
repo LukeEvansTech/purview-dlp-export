@@ -151,10 +151,13 @@ function Get-ConditionReference {
             $id   = Get-GuardedProperty -Object $ref -Name 'Id'
             $name = Get-GuardedProperty -Object $ref -Name 'Name'
             if (-not $id -and -not $name) { continue }
+            $isLabel = (Get-GuardedProperty -Object $ref -Name 'Type') -eq 'Sensitivity'
+            # A label without an Id carries its GUID in Name.
+            if ($isLabel -and -not $id) { $id = $name }
             [PSCustomObject]@{
                 Id           = $id
                 Name         = $name
-                IsLabel      = (Get-GuardedProperty -Object $ref -Name 'Type') -eq 'Sensitivity'
+                IsLabel      = $isLabel
                 IsClassifier = (Get-GuardedProperty -Object $ref -Name 'Classifiertype') -eq 'MLModel'
                 Negated      = $Negated
             }

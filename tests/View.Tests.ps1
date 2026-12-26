@@ -321,7 +321,7 @@ Describe 'nested condition groups reach every rendered output' {
 
     It 'marks detectors in a NOT group and keeps thresholds per occurrence' {
         # (A high 5+ OR B) AND NOT (label AND (A low 1+)) AND NOT NOT B
-        $label = '{"ConditionName":"ContentContainsSensitiveInformation","Value":[{"Groups":[{"Operator":"Or","Labels":[{"Id":"lab-1","Type":"Sensitivity"}]}]}]}'
+        $label = '{"ConditionName":"ContentContainsSensitiveInformation","Value":[{"Groups":[{"Operator":"Or","Labels":[{"name":"lab-1","type":"Sensitivity"}]}]}]}'
         $r = Get-RenderedRule (ConvertTo-GroupJson 'And' @(
                 (ConvertTo-GroupJson 'Or' @((ConvertTo-LeafJson 'sit-a' 'High' '5'), (ConvertTo-LeafJson 'sit-b' 'Medium' '2')))
                 (ConvertTo-GroupJson 'NOT' (ConvertTo-GroupJson 'And' @($label, (ConvertTo-LeafJson 'sit-a' 'Low' '1'))))
