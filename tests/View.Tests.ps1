@@ -285,7 +285,7 @@ Describe 'nested condition groups reach every rendered output' {
                 Policies         = @([PSCustomObject]@{ Name = 'P'; Mode = 'Enable'; Enabled = $true; Priority = 0; Workload = 'Exchange' })
                 Rules            = @([PSCustomObject]@{ Name = 'R'; ParentPolicyName = 'P'; Mode = 'Enable'; Priority = 0
                         AdvancedRule = '{"Version":"1.0","Condition":' + $Condition + '}' })
-                ReferencedSits   = @([PSCustomObject]@{ Id = 'sit-a'; Name = 'SIT A' }, [PSCustomObject]@{ Id = 'sit-b'; Name = 'SIT B' }, [PSCustomObject]@{ Id = 'ml-1'; Name = $null })
+                ReferencedSits   = @([PSCustomObject]@{ Id = 'sit-a'; Name = 'SIT A' }, [PSCustomObject]@{ Id = 'sit-b'; Name = 'SIT B' })
                 ReferencedLabels = @([PSCustomObject]@{ Id = 'lab-1'; Name = 'Secret' })
             }
             $norm = (ConvertTo-NormalisedBaseline -Inventory $inv).Normalised
@@ -354,12 +354,6 @@ Describe 'nested condition groups reach every rendered output' {
             'SIT: SIT A (high confidence, 5+ instances)'
             'SIT: NOT SIT A (low confidence, 1+ instances)'
         )
-    }
-
-    It 'keeps the name of a trainable classifier that the SIT catalogue cannot resolve' {
-        $leaf = '{"ConditionName":"ContentContainsSensitiveInformation","Value":[{"Groups":[{"Sensitivetypes":[{"Id":"ml-1","Name":"Resumes","Classifiertype":"MLModel"}]}]}]}'
-        $r = Get-RenderedRule (ConvertTo-GroupJson 'And' (ConvertTo-GroupJson 'Or' $leaf))
-        $r.Csv.Conditions | Should -Be 'SIT: Resumes'
     }
 
     It 'reads grouped Sensitivetypes inside a nested group' {

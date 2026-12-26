@@ -211,11 +211,10 @@ function Resolve-AdvancedRuleReference {
     }
 
     if ($expanded.Sits.Count -gt 0) {
-        # Trainable classifiers are not in the SIT catalogue, so they keep the name in the rule.
         $copy['ContentContainsSensitiveInformation'] = @($expanded.Sits | ForEach-Object {
             $ref = [ordered]@{
                 Id   = $_.Id
-                Name = if (-not $_.IsClassifier -and $SitNameById.ContainsKey($_.Id)) { $SitNameById[$_.Id] } else { $_.Name }
+                Name = if ($SitNameById.ContainsKey($_.Id)) { $SitNameById[$_.Id] } else { $_.Name }
             }
             # Only written when true, so baselines without NOT groups keep their bytes.
             if ($_.Negated) { $ref['Negated'] = $true }
@@ -307,12 +306,15 @@ function Get-DlpInventory {
 
     $sitIds   = New-Object System.Collections.Generic.HashSet[string]
     $labelIds = New-Object System.Collections.Generic.HashSet[string]
+    $sitNameById = @{}
 
     foreach ($rule in $rules) {
         # Expand AdvancedRule first - for advanced rules, inline ContentContainsSensitiveInformation
         # has null properties; the real SIT/label refs are inside the AdvancedRule JSON string.
         $expanded = Expand-AdvancedRuleReference -Rule $rule
         foreach ($s in $expanded.Sits)   { if ($s.Id) { [void]$sitIds.Add($s.Id) } }
+        # Trainable classifiers are not in the SIT catalogue; the rule holds their only name.
+        foreach ($c in $expanded.Sits) { if ($c.IsClassifier) { $sitNameById[[string]$c.Id] = $c.Name } }
         foreach ($l in $expanded.Labels) { if ($l.Id) { [void]$labelIds.Add($l.Id) } }
 
         # Inline walk - still correct for non-advanced rules.
@@ -338,7 +340,6 @@ function Get-DlpInventory {
     # with a silent catch made a transient lookup failure indistinguishable from a true orphan,
     # silently changing the baseline bytes; a fetch failure now aborts the run instead. An id
     # absent from the catalogue is a genuine orphan and keeps Name = $null.
-    $sitNameById = @{}
     if ($sitIds.Count -gt 0) {
         foreach ($sit in @(Get-DlpSensitiveInformationType -ErrorAction Stop)) {
             $sitNameById[[string]$sit.Id] = $sit.Name

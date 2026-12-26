@@ -80,6 +80,21 @@ Describe 'Get-DlpInventory reference resolution' {
         $inv.ReferencedSits[0].Name | Should -Be 'AWS Access Key'
     }
 
+    It 'keeps the name of a trainable classifier, which the SIT catalogue does not contain' {
+        Mock -ModuleName PurviewDlpExport Get-DlpComplianceRule {
+            $leaf = '{"ConditionName":"ContentContainsSensitiveInformation","Value":[{"Groups":[{"Sensitivetypes":[' +
+                '{"Id":"ml-1","Name":"Resumes","Classifiertype":"MLModel"}]}]}]}'
+            @([PSCustomObject]@{
+                    Name             = 'R1'
+                    ParentPolicyName = 'P1'
+                    AdvancedRule     = '{"Condition":{"Operator":"And","SubConditions":[' + $leaf + ']}}'
+                })
+        }
+        $inv = Get-DlpInventory
+        $inv.ReferencedSits[0].Name | Should -Be 'Resumes'
+        (ConvertTo-NormalisedBaseline -Inventory $inv).Normalised.Rules[0].ContentContainsSensitiveInformation[0].Name | Should -Be 'Resumes'
+    }
+
     It 'resolves referenced SIT names from the catalogue' {
         $inv = Get-DlpInventory
         $byId = @{}
