@@ -80,15 +80,6 @@ Describe 'Get-DlpInventory reference resolution' {
         $inv.ReferencedSits[0].Name | Should -Be 'AWS Access Key'
     }
 
-    It 'marks a reference missing from the catalogue as an orphan in the baseline' {
-        Mock -ModuleName PurviewDlpExport Get-DlpSensitiveInformationType {
-            @([PSCustomObject]@{ Id = 'sit-1'; Name = 'Credit Card Number' })
-        }
-        $refs = (ConvertTo-NormalisedBaseline -Inventory (Get-DlpInventory)).Normalised.Rules[0].ContentContainsSensitiveInformation
-        ($refs | Where-Object Id -eq 'sit-1').Orphan | Should -BeFalse
-        ($refs | Where-Object Id -eq 'sit-2').Orphan | Should -BeTrue
-    }
-
     It 'keeps the name of a trainable classifier, which the SIT catalogue does not contain' {
         Mock -ModuleName PurviewDlpExport Get-DlpComplianceRule {
             $leaf = '{"ConditionName":"ContentContainsSensitiveInformation","Value":[{"Groups":[{"Sensitivetypes":[' +

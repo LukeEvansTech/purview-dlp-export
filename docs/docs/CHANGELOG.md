@@ -13,9 +13,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - SITs held in a condition's `Groups` as `Sensitivetypes` are now read; only `Labels` were before. Trainable classifiers keep the name stored in the rule.
 - A detector inside a NOT group is shown as `NOT <name>` and carries `"Negated": true` in the JSON body.
 - A SIT used more than once in a rule now shows each occurrence's own confidence and instance count instead of the last one's, and `Detects` lists each distinct entry once (`X` and `NOT X` are distinct).
-- A reference to a deleted SIT or label is now marked `"Orphan": true` in the JSON body, as documented. It was marked `false` in real exports, while the reports already showed it as an orphan.
 
-The JSON body changes once for rules that use these shapes or hold orphan references; re-runs are stable thereafter.
+The JSON body changes once for rules that use these shapes; re-runs are stable thereafter.
 
 ## [0.2.0] - 2026-06-10
 

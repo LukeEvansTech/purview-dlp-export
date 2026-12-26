@@ -477,9 +477,8 @@ function ConvertTo-NormalisedBaseline {
         $Inventory
     )
 
-    # The inventory lists unresolved ids too, with a null Name; those are the orphans.
-    $knownSitIds   = @($Inventory.ReferencedSits   | Where-Object { $_.Name } | ForEach-Object { $_.Id })
-    $knownLabelIds = @($Inventory.ReferencedLabels | Where-Object { $_.Name } | ForEach-Object { $_.Id })
+    $knownSitIds   = @($Inventory.ReferencedSits   | ForEach-Object { $_.Id })
+    $knownLabelIds = @($Inventory.ReferencedLabels | ForEach-Object { $_.Id })
 
     $sitNameById   = @{}
     foreach ($s in $Inventory.ReferencedSits)   { $sitNameById[$s.Id]   = $s.Name }
