@@ -80,15 +80,27 @@ Describe 'Get-DlpInventory reference resolution' {
         $inv.ReferencedSits[0].Name | Should -Be 'AWS Access Key'
     }
 
+    It 'marks a reference missing from the catalogue as an orphan in the baseline' {
+        Mock -ModuleName PurviewDlpExport Get-DlpSensitiveInformationType {
+            @([PSCustomObject]@{ Id = 'sit-1'; Name = 'Credit Card Number' })
+        }
+        $refs = (ConvertTo-NormalisedBaseline -Inventory (Get-DlpInventory)).Normalised.Rules[0].ContentContainsSensitiveInformation
+        ($refs | Where-Object Id -eq 'sit-1').Orphan | Should -BeFalse
+        ($refs | Where-Object Id -eq 'sit-2').Orphan | Should -BeTrue
+    }
+
     It 'keeps the name of a trainable classifier, which the SIT catalogue does not contain' {
         Mock -ModuleName PurviewDlpExport Get-DlpComplianceRule {
             $leaf = '{"ConditionName":"ContentContainsSensitiveInformation","Value":[{"Groups":[{"Sensitivetypes":[' +
-                '{"Id":"ml-1","Name":"Resumes","Classifiertype":"MLModel"}]}]}]}'
-            @([PSCustomObject]@{
-                    Name             = 'R1'
+                '{"Id":"ml-1","Name":"@","Classifiertype":"MLModel"}]}]}]}'
+            # Names differ per rule: the result must not depend on the order rules arrive in.
+            foreach ($name in 'Resumes', 'Zed', '') {
+                [PSCustomObject]@{
+                    Name             = "R-$name"
                     ParentPolicyName = 'P1'
-                    AdvancedRule     = '{"Condition":{"Operator":"And","SubConditions":[' + $leaf + ']}}'
-                })
+                    AdvancedRule     = '{"Condition":{"Operator":"And","SubConditions":[' + $leaf.Replace('@', $name) + ']}}'
+                }
+            }
         }
         $inv = Get-DlpInventory
         $inv.ReferencedSits[0].Name | Should -Be 'Resumes'

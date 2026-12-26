@@ -313,8 +313,15 @@ function Get-DlpInventory {
         # has null properties; the real SIT/label refs are inside the AdvancedRule JSON string.
         $expanded = Expand-AdvancedRuleReference -Rule $rule
         foreach ($s in $expanded.Sits)   { if ($s.Id) { [void]$sitIds.Add($s.Id) } }
-        # Trainable classifiers are not in the SIT catalogue; the rule holds their only name.
-        foreach ($c in $expanded.Sits) { if ($c.IsClassifier) { $sitNameById[[string]$c.Id] = $c.Name } }
+        # Trainable classifiers are not in the SIT catalogue; the rule holds their only name. If
+        # rules disagree, the lowest name wins so the result does not depend on fetch order.
+        foreach ($c in $expanded.Sits) {
+            if (-not $c.IsClassifier -or -not $c.Name) { continue }
+            if (-not $sitNameById.ContainsKey([string]$c.Id) -or
+                [string]::CompareOrdinal($c.Name, $sitNameById[[string]$c.Id]) -lt 0) {
+                $sitNameById[[string]$c.Id] = $c.Name
+            }
+        }
         foreach ($l in $expanded.Labels) { if ($l.Id) { [void]$labelIds.Add($l.Id) } }
 
         # Inline walk - still correct for non-advanced rules.
@@ -470,8 +477,9 @@ function ConvertTo-NormalisedBaseline {
         $Inventory
     )
 
-    $knownSitIds   = @($Inventory.ReferencedSits   | ForEach-Object { $_.Id })
-    $knownLabelIds = @($Inventory.ReferencedLabels | ForEach-Object { $_.Id })
+    # The inventory lists unresolved ids too, with a null Name; those are the orphans.
+    $knownSitIds   = @($Inventory.ReferencedSits   | Where-Object { $_.Name } | ForEach-Object { $_.Id })
+    $knownLabelIds = @($Inventory.ReferencedLabels | Where-Object { $_.Name } | ForEach-Object { $_.Id })
 
     $sitNameById   = @{}
     foreach ($s in $Inventory.ReferencedSits)   { $sitNameById[$s.Id]   = $s.Name }
