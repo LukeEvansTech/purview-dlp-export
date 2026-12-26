@@ -63,13 +63,36 @@ function Format-Confidence {
     "$($Level.ToString().ToLower()) confidence"
 }
 
+function Get-ConditionItem {
+    # Emits every SIT/label item under one AdvancedRule condition node, walking nested groups in
+    # document order: the same order in which the normaliser lists a rule's references.
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    param($Node)
+
+    if ($null -eq $Node) { return }
+    $p = $Node.PSObject.Properties.Name
+    if ($p -contains 'SubConditions') {
+        foreach ($sub in @($Node.SubConditions)) { Get-ConditionItem -Node $sub }
+    }
+    if ($p -notcontains 'ConditionName' -or $Node.ConditionName -ne 'ContentContainsSensitiveInformation') { return }
+    if ($p -notcontains 'Value') { return }
+    foreach ($item in @($Node.Value)) {
+        if ($null -eq $item) { continue }
+        if ($item.PSObject.Properties.Name -notcontains 'Groups' -or $null -eq $item.Groups) { $item; continue }
+        foreach ($group in $item.Groups) {
+            foreach ($list in 'Labels', 'Sensitivetypes') {
+                if ($group.PSObject.Properties.Name -contains $list) { $group.$list }
+            }
+        }
+    }
+}
+
 function Get-RuleDetectorDetail {
-    # Builds a guarded id -> "(confidence, instances)" lookup from a rule's raw AdvancedRule JSON.
-    # Confidence/instance-count live only on the FLAT SIT items ({id, confidencelevel, mincount,
-    # maxcount, ...}). Real rules also use a nested { Operator, Groups:[{Labels:[...]}] } shape for
-    # sensitivity-label conditions, which has no top-level id and no confidence - those items are
-    # skipped, never read for a name. Returns an empty hashtable when there is nothing usable; it is
-    # only an enrichment source, never the source of detector names.
+    # Builds a guarded id -> queue of "(confidence, instances)" lookup from a rule's raw AdvancedRule
+    # JSON. One queue entry per occurrence, because the same SIT can sit in several groups with
+    # different thresholds. Items without an id are skipped. Returns an empty hashtable when there is
+    # nothing usable; it is only an enrichment source, never the source of detector names.
     param([Parameter(Mandatory)] $Rule)
 
     $detailById = @{}
@@ -78,26 +101,23 @@ function Get-RuleDetectorDetail {
     if (-not $hasAdvanced) { return $detailById }
 
     try { $parsed = $Rule.AdvancedRule | ConvertFrom-Json } catch { return $detailById }
-    if ($null -eq $parsed.Condition -or $null -eq $parsed.Condition.SubConditions) { return $detailById }
+    if ($null -eq $parsed.Condition) { return $detailById }
 
-    foreach ($sub in $parsed.Condition.SubConditions) {
-        if (($sub.PSObject.Properties.Name -notcontains 'ConditionName') -or ($sub.ConditionName -ne 'ContentContainsSensitiveInformation')) { continue }
-        if ($null -eq $sub.Value) { continue }
-        foreach ($item in $sub.Value) {
-            if ($item.PSObject.Properties.Name -notcontains 'id') { continue }  # skip Groups/label items
-            $id = $item.id
-            if (-not $id) { continue }
-            $detailParts = @()
-            if ($item.PSObject.Properties.Name -contains 'confidencelevel') {
-                $conf = Format-Confidence -Level $item.confidencelevel
-                if ($conf) { $detailParts += $conf }
-            }
-            $min = if ($item.PSObject.Properties.Name -contains 'mincount') { $item.mincount } else { $null }
-            $max = if ($item.PSObject.Properties.Name -contains 'maxcount') { $item.maxcount } else { $null }
-            $cnt = Format-InstanceCount -Min $min -Max $max
-            if ($cnt) { $detailParts += $cnt }
-            if ($detailParts.Count -gt 0) { $detailById[$id] = "($($detailParts -join ', '))" }
+    foreach ($item in @(Get-ConditionItem -Node $parsed.Condition)) {
+        if ($null -eq $item -or $item.PSObject.Properties.Name -notcontains 'id') { continue }
+        $id = $item.id
+        if (-not $id) { continue }
+        $detailParts = @()
+        if ($item.PSObject.Properties.Name -contains 'confidencelevel') {
+            $conf = Format-Confidence -Level $item.confidencelevel
+            if ($conf) { $detailParts += $conf }
         }
+        $min = if ($item.PSObject.Properties.Name -contains 'mincount') { $item.mincount } else { $null }
+        $max = if ($item.PSObject.Properties.Name -contains 'maxcount') { $item.maxcount } else { $null }
+        $cnt = Format-InstanceCount -Min $min -Max $max
+        if ($cnt) { $detailParts += $cnt }
+        if (-not $detailById.ContainsKey($id)) { $detailById[$id] = New-Object System.Collections.Queue }
+        $detailById[$id].Enqueue($(if ($detailParts.Count -gt 0) { "($($detailParts -join ', '))" } else { '' }))
     }
     $detailById
 }
@@ -109,8 +129,9 @@ function Get-RuleDetector {
     # Names/kinds come from the normaliser's RESOLVED, Groups-aware inline properties
     # (ContentContainsSensitiveInformation = SITs, HasSensitiveInformation = labels/SITs) - these
     # carry display names and orphan flags and exist for every rule. Confidence + instance-count
-    # live only on the raw AdvancedRule's flat SIT items, so we enrich each SIT by id from a guarded
-    # lookup. We deliberately do NOT read detector names from the raw AdvancedRule: its value items
+    # live only on the raw AdvancedRule's SIT items, so we enrich each SIT by id from a guarded
+    # lookup. A reference the normaliser marked Negated (inside a NOT group) is named "NOT <name>".
+    # We deliberately do NOT read detector names from the raw AdvancedRule: its value items
     # are heterogeneous (flat SITs vs nested label Groups) and the nested shape has no 'name', which
     # previously threw under StrictMode on real tenants.
     [CmdletBinding()]
@@ -127,7 +148,8 @@ function Get-RuleDetector {
             $name = $sit.Name
             if (-not $id -and -not $name) { continue }  # skip empty placeholder items
             if (-not $name) { $name = "<orphan id=$id>" }
-            $detail = if ($id -and $detailById.ContainsKey($id)) { $detailById[$id] } else { '' }
+            if ($sit.PSObject.Properties.Name -contains 'Negated' -and $sit.Negated) { $name = "NOT $name" }
+            $detail = if ($id -and $detailById.ContainsKey($id) -and $detailById[$id].Count -gt 0) { $detailById[$id].Dequeue() } else { '' }
             $detectors.Add([PSCustomObject]@{ Kind = 'SIT'; Name = $name; Detail = $detail })
         }
     }
@@ -140,7 +162,8 @@ function Get-RuleDetector {
             if (-not $id -and -not $name) { continue }
             $kind = if ($type -eq 'label') { 'Label' } else { 'SIT' }
             if (-not $name) { $name = "<orphan id=$id>" }
-            $detail = if ($id -and $detailById.ContainsKey($id)) { $detailById[$id] } else { '' }
+            if ($ref.PSObject.Properties.Name -contains 'Negated' -and $ref.Negated) { $name = "NOT $name" }
+            $detail = if ($id -and $detailById.ContainsKey($id) -and $detailById[$id].Count -gt 0) { $detailById[$id].Dequeue() } else { '' }
             $detectors.Add([PSCustomObject]@{ Kind = $kind; Name = $name; Detail = $detail })
         }
     }
@@ -287,7 +310,7 @@ function ConvertTo-RuleView {
     param([Parameter(Mandatory)] $Rule)
 
     $detectors = Get-RuleDetector -Rule $Rule
-    $summary = @($detectors | ForEach-Object { $_.Name }) -join ', '
+    $summary = @($detectors | ForEach-Object { $_.Name } | Select-Object -Unique) -join ', '
     $ruleMode     = if ($Rule.PSObject.Properties.Name -contains 'Mode')     { $Rule.Mode }     else { $null }
     $rulePriority = if ($Rule.PSObject.Properties.Name -contains 'Priority') { $Rule.Priority } else { $null }
     [PSCustomObject]@{

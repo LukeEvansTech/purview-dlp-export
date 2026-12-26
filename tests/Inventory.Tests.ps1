@@ -66,6 +66,20 @@ Describe 'Get-DlpInventory reference resolution' {
         Should -Invoke -ModuleName PurviewDlpExport Get-Label -Times 1 -Exactly
     }
 
+    It 'resolves a SIT referenced only inside a nested condition group' {
+        Mock -ModuleName PurviewDlpExport Get-DlpComplianceRule {
+            $leaf = '{"ConditionName":"ContentContainsSensitiveInformation","Value":[{"id":"sit-2"}]}'
+            @([PSCustomObject]@{
+                    Name             = 'R1'
+                    ParentPolicyName = 'P1'
+                    AdvancedRule     = '{"Condition":{"Operator":"And","SubConditions":[{"Operator":"Or","SubConditions":[' + $leaf + ']}]}}'
+                })
+        }
+        $inv = Get-DlpInventory
+        @($inv.ReferencedSits).Count | Should -Be 1
+        $inv.ReferencedSits[0].Name | Should -Be 'AWS Access Key'
+    }
+
     It 'resolves referenced SIT names from the catalogue' {
         $inv = Get-DlpInventory
         $byId = @{}

@@ -115,13 +115,53 @@ function Get-GuardedProperty {
     $null
 }
 
+function Get-ConditionReference {
+    # Emits every SIT/label reference under one AdvancedRule condition node, in document order.
+    # A node is a leaf (ConditionName + Value) or a group (Operator + SubConditions) nested to any
+    # depth; Negated flips at each NOT group, so NOT inside NOT is positive again.
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    param($Node, [bool] $Negated = $false)
+
+    if ($null -eq $Node) { return }
+    if ((Get-GuardedProperty -Object $Node -Name 'Operator') -eq 'Not') { $Negated = -not $Negated }
+
+    foreach ($sub in @(Get-GuardedProperty -Object $Node -Name 'SubConditions')) {
+        Get-ConditionReference -Node $sub -Negated $Negated
+    }
+
+    if ((Get-GuardedProperty -Object $Node -Name 'ConditionName') -ne 'ContentContainsSensitiveInformation') { return }
+    foreach ($item in @(Get-GuardedProperty -Object $Node -Name 'Value')) {
+        if ($null -eq $item) { continue }
+        # An item is a flat SIT, or a container whose Groups hold Labels and/or Sensitivetypes.
+        $refs = @($item)
+        $groups = Get-GuardedProperty -Object $item -Name 'Groups'
+        if ($null -ne $groups) {
+            $refs = @(foreach ($group in $groups) {
+                Get-GuardedProperty -Object $group -Name 'Labels'
+                Get-GuardedProperty -Object $group -Name 'Sensitivetypes'
+            })
+        }
+        foreach ($ref in $refs) {
+            # An id-less item references nothing (a null Id would also crash the name-backfill
+            # hashtable lookup downstream).
+            if ($null -eq $ref) { continue }
+            $id = Get-GuardedProperty -Object $ref -Name 'Id'
+            if (-not $id) { continue }
+            [PSCustomObject]@{
+                Id      = $id
+                Name    = Get-GuardedProperty -Object $ref -Name 'Name'
+                IsLabel = (Get-GuardedProperty -Object $ref -Name 'Type') -eq 'Sensitivity'
+                Negated = $Negated
+            }
+        }
+    }
+}
+
 function Expand-AdvancedRuleReference {
     [CmdletBinding()]
     [OutputType([Hashtable])]
     param([Parameter(Mandatory)] $Rule)
-
-    $sits   = [System.Collections.Generic.List[PSCustomObject]]::new()
-    $labels = [System.Collections.Generic.List[PSCustomObject]]::new()
 
     # Purview puts the canonical condition in AdvancedRule even when IsAdvancedRule is false
     # (simple-UI rules are stored as AdvancedRule JSON under the hood). Don't gate on the flag.
@@ -136,46 +176,15 @@ function Expand-AdvancedRuleReference {
         return @{ Sits = @(); Labels = @() }
     }
 
-    if ($null -eq $parsed.Condition -or $null -eq $parsed.Condition.SubConditions) {
+    if ($null -eq $parsed.Condition) {
         return @{ Sits = @(); Labels = @() }
     }
 
-    foreach ($sub in $parsed.Condition.SubConditions) {
-        if ((Get-GuardedProperty -Object $sub -Name 'ConditionName') -ne 'ContentContainsSensitiveInformation') { continue }
-        if ($null -eq $sub.Value) { continue }
-
-        foreach ($item in $sub.Value) {
-            # Check for nested label/SIT shape (has Groups)
-            if ($item.PSObject.Properties.Name -contains 'Groups' -and $null -ne $item.Groups) {
-                foreach ($group in $item.Groups) {
-                    if ($null -eq (Get-GuardedProperty -Object $group -Name 'Labels')) { continue }
-                    foreach ($ref in $group.Labels) {
-                        # Guarded reads: real tenants emit heterogeneous label items, and an
-                        # id-less item references nothing (a null Id would also crash the
-                        # name-backfill hashtable lookup downstream).
-                        $id   = Get-GuardedProperty -Object $ref -Name 'Id'
-                        $name = Get-GuardedProperty -Object $ref -Name 'Name'
-                        $type = Get-GuardedProperty -Object $ref -Name 'Type'
-                        if (-not $id) { continue }
-                        if ($type -eq 'Sensitivity') {
-                            $labels.Add([PSCustomObject]@{ Id = $id; Name = $name })
-                        } else {
-                            $sits.Add([PSCustomObject]@{ Id = $id; Name = $name })
-                        }
-                    }
-                }
-            } else {
-                # Flat SIT shape
-                $id   = Get-GuardedProperty -Object $item -Name 'id'
-                $name = Get-GuardedProperty -Object $item -Name 'name'
-                if ($id) {
-                    $sits.Add([PSCustomObject]@{ Id = $id; Name = $name })
-                }
-            }
-        }
+    $refs = @(Get-ConditionReference -Node $parsed.Condition)
+    @{
+        Sits   = @($refs | Where-Object { -not $_.IsLabel })
+        Labels = @($refs | Where-Object { $_.IsLabel })
     }
-
-    @{ Sits = $sits.ToArray(); Labels = $labels.ToArray() }
 }
 
 function Resolve-AdvancedRuleReference {
@@ -199,19 +208,24 @@ function Resolve-AdvancedRuleReference {
 
     if ($expanded.Sits.Count -gt 0) {
         $copy['ContentContainsSensitiveInformation'] = @($expanded.Sits | ForEach-Object {
-            [PSCustomObject]@{
+            $ref = [ordered]@{
                 Id   = $_.Id
                 Name = if ($SitNameById.ContainsKey($_.Id)) { $SitNameById[$_.Id] } else { $_.Name }
             }
+            # Only written when true, so baselines without NOT groups keep their bytes.
+            if ($_.Negated) { $ref['Negated'] = $true }
+            [PSCustomObject]$ref
         })
     }
     if ($expanded.Labels.Count -gt 0) {
         $copy['HasSensitiveInformation'] = @($expanded.Labels | ForEach-Object {
-            [PSCustomObject]@{
+            $ref = [ordered]@{
                 Id   = $_.Id
                 Name = if ($LabelNameById.ContainsKey($_.Id)) { $LabelNameById[$_.Id] } else { $_.Name }
                 Type = 'label'
             }
+            if ($_.Negated) { $ref['Negated'] = $true }
+            [PSCustomObject]$ref
         })
     }
 
