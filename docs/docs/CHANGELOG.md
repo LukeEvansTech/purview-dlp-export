@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-26
+
+### Fixed
+
+- The export no longer crashes on rules whose conditions sit inside nested groups.
+- SITs and sensitivity labels inside nested condition groups, at any depth, now appear in the overview, detail and CSV outputs, in each rule's resolved references in the JSON body, and, when they have an ID, in `ReferencedSits`/`ReferencedLabels`. A rule with only nested detectors previously read `(no conditions)`.
+- SITs held in a condition's `Groups` as `Sensitivetypes` are now read; only `Labels` were before. Trainable classifiers, which can have a name and no ID, keep the name stored in the rule.
+- A detector inside a NOT group is shown as `NOT <name>` and carries `"Negated": true` in the JSON body.
+- A SIT used more than once in a rule now shows each occurrence's own confidence and instance count instead of the last one's, and `Detects` lists each distinct entry once (`X` and `NOT X` are distinct).
+
+The JSON body changes once for rules that use these shapes; re-runs are stable thereafter.
+
 ## [0.2.0] - 2026-06-10
 
 ### Added
@@ -49,6 +61,7 @@ Initial release.
 - 47 Pester tests covering the pure pipeline against synthetic and realistic-shape fixtures.
 - CI: Pester matrix across `ubuntu-latest`, `macos-latest`, `windows-latest`; super-linter via `LukeEvansTech/shared-workflows`.
 
-[Unreleased]: https://github.com/LukeEvansTech/purview-dlp-export/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/LukeEvansTech/purview-dlp-export/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/LukeEvansTech/purview-dlp-export/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/LukeEvansTech/purview-dlp-export/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/LukeEvansTech/purview-dlp-export/releases/tag/v0.1.0

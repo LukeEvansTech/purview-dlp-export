@@ -111,17 +111,64 @@ function Get-GuardedProperty {
     # the property is absent instead of throwing. Lookup is case-insensitive (PSObject rules),
     # so one name covers id/Id and name/Name variants.
     param($Object, [string] $Name)
-    if ($Object.PSObject.Properties.Name -contains $Name) { return $Object.$Name }
+    # Indexed lookup, because Properties.Name itself throws on an empty object ({}).
+    $prop = $Object.PSObject.Properties[$Name]
+    if ($null -ne $prop) { return $prop.Value }
     $null
+}
+
+function Get-ConditionReference {
+    # Emits every SIT/label reference under one AdvancedRule condition node, in document order.
+    # A node is a leaf (ConditionName + Value) or a group (Operator + SubConditions) nested to any
+    # depth; Negated flips at each NOT group, so NOT inside NOT is positive again.
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    param($Node, [bool] $Negated = $false)
+
+    if ($null -eq $Node) { return }
+    if ((Get-GuardedProperty -Object $Node -Name 'Operator') -eq 'Not') { $Negated = -not $Negated }
+
+    foreach ($sub in @(Get-GuardedProperty -Object $Node -Name 'SubConditions')) {
+        Get-ConditionReference -Node $sub -Negated $Negated
+    }
+
+    if ((Get-GuardedProperty -Object $Node -Name 'ConditionName') -ne 'ContentContainsSensitiveInformation') { return }
+    foreach ($item in @(Get-GuardedProperty -Object $Node -Name 'Value')) {
+        if ($null -eq $item) { continue }
+        # An item is a flat SIT, or a container whose Groups hold Labels and/or Sensitivetypes.
+        $refs = @($item)
+        $groups = $item.PSObject.Properties['Groups']
+        if ($null -ne $groups -and $null -ne $groups.Value) {
+            $refs = @(foreach ($group in $groups.Value) {
+                if ($null -eq $group) { continue }
+                Get-GuardedProperty -Object $group -Name 'Labels'
+                Get-GuardedProperty -Object $group -Name 'Sensitivetypes'
+            })
+        }
+        foreach ($ref in $refs) {
+            if ($null -eq $ref) { continue }
+            # Tenants return trainable classifiers with a Name and no Id, so either one is enough.
+            $id   = Get-GuardedProperty -Object $ref -Name 'Id'
+            $name = Get-GuardedProperty -Object $ref -Name 'Name'
+            if (-not $id -and -not $name) { continue }
+            $isLabel = (Get-GuardedProperty -Object $ref -Name 'Type') -eq 'Sensitivity'
+            # A label without an Id can carry its GUID in Name.
+            if ($isLabel -and -not $id -and ($name -as [guid])) { $id = ([guid]$name).ToString() }
+            [PSCustomObject]@{
+                Id           = $id
+                Name         = $name
+                IsLabel      = $isLabel
+                IsClassifier = (Get-GuardedProperty -Object $ref -Name 'Classifiertype') -eq 'MLModel'
+                Negated      = $Negated
+            }
+        }
+    }
 }
 
 function Expand-AdvancedRuleReference {
     [CmdletBinding()]
     [OutputType([Hashtable])]
     param([Parameter(Mandatory)] $Rule)
-
-    $sits   = [System.Collections.Generic.List[PSCustomObject]]::new()
-    $labels = [System.Collections.Generic.List[PSCustomObject]]::new()
 
     # Purview puts the canonical condition in AdvancedRule even when IsAdvancedRule is false
     # (simple-UI rules are stored as AdvancedRule JSON under the hood). Don't gate on the flag.
@@ -136,46 +183,15 @@ function Expand-AdvancedRuleReference {
         return @{ Sits = @(); Labels = @() }
     }
 
-    if ($null -eq $parsed.Condition -or $null -eq $parsed.Condition.SubConditions) {
+    if ($null -eq $parsed.Condition) {
         return @{ Sits = @(); Labels = @() }
     }
 
-    foreach ($sub in $parsed.Condition.SubConditions) {
-        if ((Get-GuardedProperty -Object $sub -Name 'ConditionName') -ne 'ContentContainsSensitiveInformation') { continue }
-        if ($null -eq $sub.Value) { continue }
-
-        foreach ($item in $sub.Value) {
-            # Check for nested label/SIT shape (has Groups)
-            if ($item.PSObject.Properties.Name -contains 'Groups' -and $null -ne $item.Groups) {
-                foreach ($group in $item.Groups) {
-                    if ($null -eq (Get-GuardedProperty -Object $group -Name 'Labels')) { continue }
-                    foreach ($ref in $group.Labels) {
-                        # Guarded reads: real tenants emit heterogeneous label items, and an
-                        # id-less item references nothing (a null Id would also crash the
-                        # name-backfill hashtable lookup downstream).
-                        $id   = Get-GuardedProperty -Object $ref -Name 'Id'
-                        $name = Get-GuardedProperty -Object $ref -Name 'Name'
-                        $type = Get-GuardedProperty -Object $ref -Name 'Type'
-                        if (-not $id) { continue }
-                        if ($type -eq 'Sensitivity') {
-                            $labels.Add([PSCustomObject]@{ Id = $id; Name = $name })
-                        } else {
-                            $sits.Add([PSCustomObject]@{ Id = $id; Name = $name })
-                        }
-                    }
-                }
-            } else {
-                # Flat SIT shape
-                $id   = Get-GuardedProperty -Object $item -Name 'id'
-                $name = Get-GuardedProperty -Object $item -Name 'name'
-                if ($id) {
-                    $sits.Add([PSCustomObject]@{ Id = $id; Name = $name })
-                }
-            }
-        }
+    $refs = @(Get-ConditionReference -Node $parsed.Condition)
+    @{
+        Sits   = @($refs | Where-Object { -not $_.IsLabel })
+        Labels = @($refs | Where-Object { $_.IsLabel })
     }
-
-    @{ Sits = $sits.ToArray(); Labels = $labels.ToArray() }
 }
 
 function Resolve-AdvancedRuleReference {
@@ -199,19 +215,24 @@ function Resolve-AdvancedRuleReference {
 
     if ($expanded.Sits.Count -gt 0) {
         $copy['ContentContainsSensitiveInformation'] = @($expanded.Sits | ForEach-Object {
-            [PSCustomObject]@{
+            $ref = [ordered]@{
                 Id   = $_.Id
-                Name = if ($SitNameById.ContainsKey($_.Id)) { $SitNameById[$_.Id] } else { $_.Name }
+                Name = if ($_.Id -and $SitNameById.ContainsKey($_.Id)) { $SitNameById[$_.Id] } else { $_.Name }
             }
+            # Only written when true, so baselines without NOT groups keep their bytes.
+            if ($_.Negated) { $ref['Negated'] = $true }
+            [PSCustomObject]$ref
         })
     }
     if ($expanded.Labels.Count -gt 0) {
         $copy['HasSensitiveInformation'] = @($expanded.Labels | ForEach-Object {
-            [PSCustomObject]@{
+            $ref = [ordered]@{
                 Id   = $_.Id
-                Name = if ($LabelNameById.ContainsKey($_.Id)) { $LabelNameById[$_.Id] } else { $_.Name }
+                Name = if ($_.Id -and $LabelNameById.ContainsKey($_.Id)) { $LabelNameById[$_.Id] } else { $_.Name }
                 Type = 'label'
             }
+            if ($_.Negated) { $ref['Negated'] = $true }
+            [PSCustomObject]$ref
         })
     }
 
@@ -288,12 +309,22 @@ function Get-DlpInventory {
 
     $sitIds   = New-Object System.Collections.Generic.HashSet[string]
     $labelIds = New-Object System.Collections.Generic.HashSet[string]
+    $sitNameById = @{}
 
     foreach ($rule in $rules) {
         # Expand AdvancedRule first - for advanced rules, inline ContentContainsSensitiveInformation
         # has null properties; the real SIT/label refs are inside the AdvancedRule JSON string.
         $expanded = Expand-AdvancedRuleReference -Rule $rule
         foreach ($s in $expanded.Sits)   { if ($s.Id) { [void]$sitIds.Add($s.Id) } }
+        # Trainable classifiers are not in the SIT catalogue; the rule holds their only name. If
+        # rules disagree, the lowest name wins so the result does not depend on fetch order.
+        foreach ($c in $expanded.Sits) {
+            if (-not $c.IsClassifier -or -not $c.Id -or -not $c.Name) { continue }
+            if (-not $sitNameById.ContainsKey([string]$c.Id) -or
+                [string]::CompareOrdinal($c.Name, $sitNameById[[string]$c.Id]) -lt 0) {
+                $sitNameById[[string]$c.Id] = $c.Name
+            }
+        }
         foreach ($l in $expanded.Labels) { if ($l.Id) { [void]$labelIds.Add($l.Id) } }
 
         # Inline walk - still correct for non-advanced rules.
@@ -319,7 +350,6 @@ function Get-DlpInventory {
     # with a silent catch made a transient lookup failure indistinguishable from a true orphan,
     # silently changing the baseline bytes; a fetch failure now aborts the run instead. An id
     # absent from the catalogue is a genuine orphan and keeps Name = $null.
-    $sitNameById = @{}
     if ($sitIds.Count -gt 0) {
         foreach ($sit in @(Get-DlpSensitiveInformationType -ErrorAction Stop)) {
             $sitNameById[[string]$sit.Id] = $sit.Name
@@ -404,6 +434,8 @@ function Add-OrphanAnnotation {
                     $raw[$p] = $_.PSObject.Properties[$p].Value
                 }
                 $raw['Orphan'] = ($KnownSitIds -notcontains $_.id)
+                # A reference with only a name has no id to resolve, so it cannot be an orphan.
+                if (-not $_.id -and (Get-GuardedProperty -Object $_ -Name 'Name')) { $raw['Orphan'] = $false }
                 $ref = [ordered]@{}
                 foreach ($k in ($raw.Keys | Sort-Object)) { $ref[$k] = $raw[$k] }
                 [PSCustomObject]$ref
@@ -420,6 +452,8 @@ function Add-OrphanAnnotation {
                 } else {
                     $raw['Orphan'] = ($KnownSitIds -notcontains $_.id)
                 }
+                # A reference with only a name has no id to resolve, so it cannot be an orphan.
+                if (-not $_.id -and (Get-GuardedProperty -Object $_ -Name 'Name')) { $raw['Orphan'] = $false }
                 $ref = [ordered]@{}
                 foreach ($k in ($raw.Keys | Sort-Object)) { $ref[$k] = $raw[$k] }
                 [PSCustomObject]$ref

@@ -267,6 +267,112 @@ Describe 'regression: SubCondition without ConditionName does not crash' {
     }
 }
 
+Describe 'nested condition groups reach every rendered output' {
+    BeforeAll {
+        function ConvertTo-LeafJson {
+            param([string] $Id, [string] $Level, [string] $Min)
+            '{"ConditionName":"ContentContainsSensitiveInformation","Value":[{"id":"' + $Id +
+            '","name":"raw","confidencelevel":"' + $Level + '","mincount":"' + $Min + '","maxcount":"-1"}]}'
+        }
+        function ConvertTo-GroupJson {
+            param([string] $Operator, [string[]] $Children)
+            '{"Operator":"' + $Operator + '","SubConditions":[' + ($Children -join ',') + ']}'
+        }
+        function Get-RenderedRule {
+            # Runs one made-up AdvancedRule condition through the whole pipeline.
+            param([string] $Condition)
+            $inv = [PSCustomObject]@{
+                Policies         = @([PSCustomObject]@{ Name = 'P'; Mode = 'Enable'; Enabled = $true; Priority = 0; Workload = 'Exchange' })
+                Rules            = @([PSCustomObject]@{ Name = 'R'; ParentPolicyName = 'P'; Mode = 'Enable'; Priority = 0
+                        AdvancedRule = '{"Version":"1.0","Condition":' + $Condition + '}' })
+                ReferencedSits   = @([PSCustomObject]@{ Id = 'sit-a'; Name = 'SIT A' }, [PSCustomObject]@{ Id = 'sit-b'; Name = 'SIT B' })
+                ReferencedLabels = @([PSCustomObject]@{ Id = '11111111-1111-1111-1111-111111111111'; Name = 'Secret' })
+            }
+            $norm = (ConvertTo-NormalisedBaseline -Inventory $inv).Normalised
+            $view = ConvertTo-DlpView -Normalised $norm
+            $common = @{ View = $view; OutDir = $TestDrive; Tenant = 't'; DateStamp = '20260101' }
+            [PSCustomObject]@{
+                Refs       = @($norm.Rules[0].ContentContainsSensitiveInformation)
+                Summary    = $view.Policies[0].Rules[0].DetectionSummary
+                Conditions = @($view.Policies[0].Rules[0].Conditions)
+                Overview   = Get-Content (Export-DlpOverviewMarkdown @common).OverviewPath -Raw
+                Detail     = Get-Content (Export-DlpDetailMarkdown @common).DetailPath -Raw
+                Csv        = Import-Csv (Export-DlpMatrixCsv @common).MatrixPath
+            }
+        }
+    }
+
+    It 'shows a detector nested <Name>' -TestCases @(
+        @{ Name = 'one level'; Depth = 1 }
+        @{ Name = 'two levels'; Depth = 2 }
+    ) {
+        $condition = ConvertTo-LeafJson 'sit-a' 'High' '5'
+        foreach ($i in 0..$Depth) { $condition = ConvertTo-GroupJson 'And' $condition }
+        $r = Get-RenderedRule $condition
+        $line = 'SIT: SIT A (high confidence, 5+ instances)'
+        $r.Summary | Should -Be 'SIT A'
+        $r.Conditions | Should -Be $line
+        $r.Overview | Should -Match '\| SIT A \|'
+        $r.Detail | Should -Match '- Detects: SIT A'
+        $r.Detail | Should -Match ([regex]::Escape("  - $line"))
+        $r.Csv.Detects | Should -Be 'SIT A'
+        $r.Csv.Conditions | Should -Be $line
+    }
+
+    It 'marks detectors in a NOT group and keeps thresholds per occurrence' {
+        # (A high 5+ OR B) AND NOT (label AND (A low 1+)) AND NOT NOT B
+        $label = '{"ConditionName":"ContentContainsSensitiveInformation","Value":[{"Groups":[{"Operator":"Or","Labels":[{"name":"{11111111-1111-1111-1111-111111111111}","type":"Sensitivity"},{"name":"Public","type":"Sensitivity"}]}]}]}'
+        $r = Get-RenderedRule (ConvertTo-GroupJson 'And' @(
+                (ConvertTo-GroupJson 'Or' @((ConvertTo-LeafJson 'sit-a' 'High' '5'), (ConvertTo-LeafJson 'sit-b' 'Medium' '2')))
+                (ConvertTo-GroupJson 'NOT' (ConvertTo-GroupJson 'And' @($label, (ConvertTo-LeafJson 'sit-a' 'Low' '1'))))
+                (ConvertTo-GroupJson 'Not' (ConvertTo-GroupJson 'Not' (ConvertTo-LeafJson 'sit-b' 'High' '9')))
+            ))
+        $lines = @(
+            'SIT: SIT A (high confidence, 5+ instances)'
+            'SIT: SIT B (medium confidence, 2+ instances)'
+            'SIT: NOT SIT A (low confidence, 1+ instances)'
+            'SIT: SIT B (high confidence, 9+ instances)'
+            'Label: NOT Secret'
+            'Label: NOT Public'
+        )
+        $summary = 'SIT A, SIT B, NOT SIT A, NOT Secret, NOT Public'
+        $r.Conditions | Should -Be $lines
+        $r.Overview | Should -Match ([regex]::Escape("| $summary |"))
+        $r.Detail | Should -Match ([regex]::Escape("- Detects: $summary"))
+        foreach ($line in $lines) { $r.Detail | Should -Match ([regex]::Escape("  - $line")) }
+        $r.Csv.Detects | Should -Be $summary
+        $r.Csv.Conditions | Should -Be ($lines -join '; ')
+        $r.Refs[2].Negated | Should -BeTrue
+        $r.Refs[0].PSObject.Properties.Name | Should -Not -Contain 'Negated'
+    }
+
+    It 'skips empty objects and pairs thresholds correctly around an empty Groups array' {
+        $empty = '{"ConditionName":"ContentContainsSensitiveInformation","Value":[{"id":"sit-a","mincount":"3","Groups":[]},{"Groups":[{},{"Sensitivetypes":[{}]}]},{}]}'
+        $r = Get-RenderedRule (ConvertTo-GroupJson 'And' @(
+                '{}', $empty, (ConvertTo-LeafJson 'sit-a' 'High' '5'), (ConvertTo-GroupJson 'Not' (ConvertTo-LeafJson 'sit-a' 'Low' '1'))
+            ))
+        $r.Conditions | Should -Be @(
+            'SIT: SIT A (high confidence, 5+ instances)'
+            'SIT: NOT SIT A (low confidence, 1+ instances)'
+        )
+    }
+
+    It 'keeps a trainable classifier that has a name but no Id' {
+        # The shape Get-DlpComplianceRule returns for classifiers.
+        $leaf = '{"ConditionName":"ContentContainsSensitiveInformation","Value":[{"Groups":[{"Sensitivetypes":[' +
+            '{"Name":"Healthcare","Classifiertype":"MLModel","confidencelevel":"High"},{"Id":"sit-a","Name":"raw"}],"Labels":[{"Name":"Healthcare","Type":"Sensitivity"}]}]}]}'
+        $r = Get-RenderedRule (ConvertTo-GroupJson 'And' (ConvertTo-GroupJson 'Not' $leaf))
+        $r.Conditions | Should -Be @('SIT: NOT Healthcare (high confidence)', 'SIT: NOT SIT A', 'Label: NOT Healthcare')
+        $r.Refs[0].Orphan | Should -BeFalse
+    }
+
+    It 'reads grouped Sensitivetypes inside a nested group' {
+        $leaf = '{"ConditionName":"ContentContainsSensitiveInformation","Value":[{"groups":[{"Operator":"Or","name":"Default","sensitivetypes":[{"id":"sit-a","name":"raw","confidencelevel":"Low"}]}]}]}'
+        $r = Get-RenderedRule (ConvertTo-GroupJson 'And' (ConvertTo-GroupJson 'Or' $leaf))
+        $r.Csv.Conditions | Should -Be 'SIT: SIT A (low confidence)'
+    }
+}
+
 Describe 'Format-InstanceCount edge cases' {
     It 'returns null for an empty-string Min instead of throwing on the int cast' {
         InModuleScope PurviewDlpRender {

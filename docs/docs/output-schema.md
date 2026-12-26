@@ -63,6 +63,12 @@ A representative rule object after normalisation:
 }
 ```
 
+### References inside NOT groups
+
+References are collected from every condition group in `AdvancedRule`, however deeply nested. One that sits inside a NOT group carries an extra `"Negated": true`; the key is absent otherwise. A NOT inside a NOT cancels out.
+
+Trainable classifiers appear in the same list as SITs, under the name stored in the rule, because the SIT catalogue does not contain them. If rules store different names for one classifier, the first in ordinal order is used throughout. They render as `SIT: <name>`. A reference stored with a name but no ID has `"Id": null` and is not listed in `ReferencedSits` or `ReferencedLabels`. The exception is a sensitivity label whose name is a GUID, which is read as its ID.
+
 ### Orphan references
 
 If a rule references a SIT or label ID that no longer exists in the tenant (i.e. the SIT/label was deleted after the rule was created), the reference is annotated rather than dropped:
@@ -106,7 +112,7 @@ Example:
     "ObjectVersion",
     "ImmutableId"
   ],
-  "ToolVersion": "0.2.0"
+  "ToolVersion": "0.2.1"
 }
 ```
 
@@ -152,11 +158,12 @@ Conditions are rendered in plain English:
 
 - SIT references: `SIT: AWS Access Key (high confidence, 1+ instances)`
 - Label references: `Label: Highly Confidential`
+- References inside a NOT group: `SIT: NOT Credit Card Number (high confidence, 1+ instances)`; `Detects` shows `NOT Credit Card Number`
 - Keyword conditions: `Keywords: card number, credit card, cvv`
 - File-extension conditions: `File extensions: doc, docx, pdf`
 - No conditions: `(no conditions)`
 
-Advanced-rule confidence and instance-count thresholds are rendered inline (e.g. `medium confidence, 10+ instances`). Orphan references render as `<orphan id=GUID>` - the angle-bracket form makes them visually distinctive.
+Advanced-rule confidence and instance-count thresholds are rendered inline (e.g. `medium confidence, 10+ instances`). The list does not show how groups combine with AND/OR; read the rule's `AdvancedRule` in the JSON body for the exact logic. Orphan references render as `<orphan id=GUID>` - the angle-bracket form makes them visually distinctive.
 
 ---
 
