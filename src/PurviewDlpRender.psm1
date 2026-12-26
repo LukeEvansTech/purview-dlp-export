@@ -111,7 +111,8 @@ function Get-RuleDetectorDetail {
     if ($null -eq $parsed.Condition) { return $detailById }
 
     foreach ($item in @(Get-ConditionItem -Node $parsed.Condition)) {
-        if ($null -eq $item) { continue }
+        # Labels have no thresholds, and one can share its name with a SIT.
+        if ($null -eq $item -or (Get-GuardedProperty -Object $item -Name 'type') -eq 'Sensitivity') { continue }
         $id = Get-GuardedProperty -Object $item -Name 'id'
         if (-not $id) { $id = Get-GuardedProperty -Object $item -Name 'name' }
         if (-not $id) { continue }
@@ -170,7 +171,7 @@ function Get-RuleDetector {
             $key = if ($id) { $id } else { $name }
             if (-not $name) { $name = "<orphan id=$id>" }
             if ($ref.PSObject.Properties.Name -contains 'Negated' -and $ref.Negated) { $name = "NOT $name" }
-            $detail = if ($detailById.ContainsKey($key) -and $detailById[$key].Count -gt 0) { $detailById[$key].Dequeue() } else { '' }
+            $detail = if ($kind -eq 'SIT' -and $detailById.ContainsKey($key) -and $detailById[$key].Count -gt 0) { $detailById[$key].Dequeue() } else { '' }
             $detectors.Add([PSCustomObject]@{ Kind = $kind; Name = $name; Detail = $detail })
         }
     }

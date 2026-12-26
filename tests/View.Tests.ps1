@@ -321,7 +321,7 @@ Describe 'nested condition groups reach every rendered output' {
 
     It 'marks detectors in a NOT group and keeps thresholds per occurrence' {
         # (A high 5+ OR B) AND NOT (label AND (A low 1+)) AND NOT NOT B
-        $label = '{"ConditionName":"ContentContainsSensitiveInformation","Value":[{"Groups":[{"Operator":"Or","Labels":[{"name":"11111111-1111-1111-1111-111111111111","type":"Sensitivity"},{"name":"Public","type":"Sensitivity"}]}]}]}'
+        $label = '{"ConditionName":"ContentContainsSensitiveInformation","Value":[{"Groups":[{"Operator":"Or","Labels":[{"name":"{11111111-1111-1111-1111-111111111111}","type":"Sensitivity"},{"name":"Public","type":"Sensitivity"}]}]}]}'
         $r = Get-RenderedRule (ConvertTo-GroupJson 'And' @(
                 (ConvertTo-GroupJson 'Or' @((ConvertTo-LeafJson 'sit-a' 'High' '5'), (ConvertTo-LeafJson 'sit-b' 'Medium' '2')))
                 (ConvertTo-GroupJson 'NOT' (ConvertTo-GroupJson 'And' @($label, (ConvertTo-LeafJson 'sit-a' 'Low' '1'))))
@@ -360,9 +360,9 @@ Describe 'nested condition groups reach every rendered output' {
     It 'keeps a trainable classifier that has a name but no Id' {
         # The shape Get-DlpComplianceRule returns for classifiers.
         $leaf = '{"ConditionName":"ContentContainsSensitiveInformation","Value":[{"Groups":[{"Sensitivetypes":[' +
-            '{"Name":"Healthcare","Classifiertype":"MLModel","confidencelevel":"High"},{"Id":"sit-a","Name":"raw"}]}]}]}'
+            '{"Name":"Healthcare","Classifiertype":"MLModel","confidencelevel":"High"},{"Id":"sit-a","Name":"raw"}],"Labels":[{"Name":"Healthcare","Type":"Sensitivity"}]}]}]}'
         $r = Get-RenderedRule (ConvertTo-GroupJson 'And' (ConvertTo-GroupJson 'Not' $leaf))
-        $r.Conditions | Should -Be @('SIT: NOT Healthcare (high confidence)', 'SIT: NOT SIT A')
+        $r.Conditions | Should -Be @('SIT: NOT Healthcare (high confidence)', 'SIT: NOT SIT A', 'Label: NOT Healthcare')
         $r.Refs[0].Orphan | Should -BeFalse
     }
 

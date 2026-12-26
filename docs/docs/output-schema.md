@@ -67,7 +67,7 @@ A representative rule object after normalisation:
 
 References are collected from every condition group in `AdvancedRule`, however deeply nested. One that sits inside a NOT group carries an extra `"Negated": true`; the key is absent otherwise. A NOT inside a NOT cancels out.
 
-Trainable classifiers appear in the same list as SITs, under the name stored in the rule, because the SIT catalogue does not contain them. If rules store different names for one classifier, the first in ordinal order is used throughout. They render as `SIT: <name>`. A reference stored with a name but no ID has `"Id": null` and is not listed in `ReferencedSits`.
+Trainable classifiers appear in the same list as SITs, under the name stored in the rule, because the SIT catalogue does not contain them. If rules store different names for one classifier, the first in ordinal order is used throughout. They render as `SIT: <name>`. A reference stored with a name but no ID has `"Id": null` and is not listed in `ReferencedSits` or `ReferencedLabels`.
 
 ### Orphan references
 
