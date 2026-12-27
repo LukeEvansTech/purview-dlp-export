@@ -81,7 +81,7 @@ If a rule references a SIT or label ID that no longer exists in the tenant (i.e.
 }
 ```
 
-In the detail Markdown and the CSV matrix, orphan references render as `<orphan id=GUID>`. Surfacing orphans is deliberate - they are candidates for clean-up during realignment.
+The overview, detail and CSV outputs read the same flag and render orphan references as `<orphan id=GUID>`. Surfacing orphans is deliberate - they are candidates for clean-up during realignment.
 
 ---
 
@@ -112,7 +112,7 @@ Example:
     "ObjectVersion",
     "ImmutableId"
   ],
-  "ToolVersion": "0.2.1"
+  "ToolVersion": "0.2.2"
 }
 ```
 

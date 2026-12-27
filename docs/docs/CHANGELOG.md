@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-27
+
+### Fixed
+
+- A rule's reference to a deleted SIT or sensitivity label now carries `"Orphan": true` in the JSON body. Exports previously wrote `"Orphan": false`, although the overview, detail and CSV outputs already showed the reference as `<orphan id=...>`.
+- The three rendered outputs now read the `Orphan` flag, so a deleted reference that still carries an old name in the rule also renders as `<orphan id=...>`.
+
+The JSON body changes once, from `"Orphan": false` to `"Orphan": true`, for rules that reference a deleted SIT or label. That difference does not mean the rule changed in the tenant. Other rules are unaffected, and re-runs are stable thereafter.
+
 ## [0.2.1] - 2026-12-26
 
 ### Fixed
@@ -61,7 +70,8 @@ Initial release.
 - 47 Pester tests covering the pure pipeline against synthetic and realistic-shape fixtures.
 - CI: Pester matrix across `ubuntu-latest`, `macos-latest`, `windows-latest`; super-linter via `LukeEvansTech/shared-workflows`.
 
-[Unreleased]: https://github.com/LukeEvansTech/purview-dlp-export/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/LukeEvansTech/purview-dlp-export/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/LukeEvansTech/purview-dlp-export/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/LukeEvansTech/purview-dlp-export/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/LukeEvansTech/purview-dlp-export/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/LukeEvansTech/purview-dlp-export/releases/tag/v0.1.0

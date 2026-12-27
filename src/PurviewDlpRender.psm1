@@ -154,7 +154,7 @@ function Get-RuleDetector {
             $name = $sit.Name
             if (-not $id -and -not $name) { continue }  # skip empty placeholder items
             $key = if ($id) { $id } else { $name }
-            if (-not $name) { $name = "<orphan id=$id>" }
+            if (-not $name -or ($id -and (Get-GuardedProperty -Object $sit -Name 'Orphan'))) { $name = "<orphan id=$id>" }
             if ($sit.PSObject.Properties.Name -contains 'Negated' -and $sit.Negated) { $name = "NOT $name" }
             $detail = if ($detailById.ContainsKey($key) -and $detailById[$key].Count -gt 0) { $detailById[$key].Dequeue() } else { '' }
             $detectors.Add([PSCustomObject]@{ Kind = 'SIT'; Name = $name; Detail = $detail })
@@ -169,7 +169,7 @@ function Get-RuleDetector {
             if (-not $id -and -not $name) { continue }
             $kind = if ($type -eq 'label') { 'Label' } else { 'SIT' }
             $key = if ($id) { $id } else { $name }
-            if (-not $name) { $name = "<orphan id=$id>" }
+            if (-not $name -or ($id -and (Get-GuardedProperty -Object $ref -Name 'Orphan'))) { $name = "<orphan id=$id>" }
             if ($ref.PSObject.Properties.Name -contains 'Negated' -and $ref.Negated) { $name = "NOT $name" }
             $detail = if ($kind -eq 'SIT' -and $detailById.ContainsKey($key) -and $detailById[$key].Count -gt 0) { $detailById[$key].Dequeue() } else { '' }
             $detectors.Add([PSCustomObject]@{ Kind = $kind; Name = $name; Detail = $detail })
