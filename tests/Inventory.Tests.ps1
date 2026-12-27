@@ -132,7 +132,7 @@ Describe 'Get-DlpInventory reference resolution' {
         $inv.ReferencedSits[0].Name | Should -BeNullOrEmpty
     }
 
-    It 'marks only references missing from the catalogue as orphans, in the JSON and the reports: <Shape>' -TestCases @(
+    It 'marks only references missing from the catalogue as orphans, in the JSON and the view model: <Shape>' -TestCases @(
         @{ Shape = 'top-level condition'; Index = 0; Not = '' }
         @{ Shape = 'nested NOT group'; Index = 1; Not = 'NOT ' }
         @{ Shape = 'inline references'; Index = 2; Not = '' }
