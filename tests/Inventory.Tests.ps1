@@ -1,6 +1,7 @@
 BeforeAll {
     $modulePath = Join-Path $PSScriptRoot '..' 'src' 'PurviewDlpExport.psd1'
     Import-Module $modulePath -Force
+    Import-Module (Join-Path $PSScriptRoot '..' 'src' 'PurviewDlpRender.psm1') -Force
 
     # The Purview cmdlets do not exist off-tenant. Define global stubs so Pester can mock them
     # in the module's scope. CmdletBinding lets the module's -ErrorAction Stop bind; the module
@@ -129,6 +130,45 @@ Describe 'Get-DlpInventory reference resolution' {
         @($inv.ReferencedSits).Count | Should -Be 1
         $inv.ReferencedSits[0].Id | Should -Be 'sit-gone'
         $inv.ReferencedSits[0].Name | Should -BeNullOrEmpty
+    }
+
+    It 'marks only references missing from the catalogue as orphans, in the JSON and the reports: <Shape>' -TestCases @(
+        @{ Shape = 'top-level condition'; Index = 0; Not = '' }
+        @{ Shape = 'nested NOT group'; Index = 1; Not = 'NOT ' }
+        @{ Shape = 'inline references'; Index = 2; Not = '' }
+    ) {
+        Mock -ModuleName PurviewDlpExport Get-DlpComplianceRule {
+            $items = '{"id":"sit-1","name":"raw"},{"id":"sit-gone","name":"raw"},{"Groups":[{"Labels":[' +
+                '{"Id":"label-1","Name":"label-1","Type":"Sensitivity"},{"Id":"label-gone","Name":"label-gone","Type":"Sensitivity"}],' +
+                '"Sensitivetypes":[{"Id":"ml-1","Name":"Resumes","Classifiertype":"MLModel"}]}]}'
+            $leaf = '{"ConditionName":"ContentContainsSensitiveInformation","Value":[' + $items + ']}'
+            @(
+                [PSCustomObject]@{ Name = 'R1-top'; ParentPolicyName = 'P1'
+                    AdvancedRule = '{"Condition":{"Operator":"And","SubConditions":[' + $leaf + ']}}' }
+                [PSCustomObject]@{ Name = 'R2-nested'; ParentPolicyName = 'P1'
+                    AdvancedRule = '{"Condition":{"Operator":"And","SubConditions":[{"Operator":"Not","SubConditions":[' + $leaf + ']}]}}' }
+                [PSCustomObject]@{ Name = 'R3-inline'; ParentPolicyName = 'P1'
+                    ContentContainsSensitiveInformation = @(
+                        [PSCustomObject]@{ id = 'sit-1'; name = 'Credit Card Number' }
+                        [PSCustomObject]@{ id = 'sit-gone'; name = 'Stale SIT' }
+                        [PSCustomObject]@{ id = 'ml-2'; name = 'Source code'; classifiertype = 'MLModel' }
+                    )
+                    HasSensitiveInformation = @(
+                        [PSCustomObject]@{ id = 'label-1'; name = 'Highly Confidential'; type = 'label' }
+                        [PSCustomObject]@{ id = 'label-gone'; name = 'Stale label'; type = 'label' }
+                    ) }
+            )
+        }
+        $norm = (ConvertTo-NormalisedBaseline -Inventory (Get-DlpInventory)).Normalised
+        $json = Export-DlpBaselineJson -Normalised $norm -OutDir $TestDrive -Tenant 't' -StrippedFields 'ETag' -DateStamp '20260101' -RunnerUpn 'a@example.com'
+        $view = ConvertTo-DlpView -Normalised $norm
+        $rule = (Get-Content $json.JsonPath -Raw | ConvertFrom-Json).Rules[$Index]
+        $refs = @($rule.ContentContainsSensitiveInformation) + @($rule.HasSensitiveInformation)
+        $refs.Count | Should -Be 5
+        @($refs | Where-Object { $_.Orphan } | ForEach-Object { $_.Id }) | Should -Be @('sit-gone', 'label-gone')
+        @($refs | Where-Object { $_.PSObject.Properties['Negated'] }).Count | Should -Be $(if ($Not) { 5 } else { 0 })
+        @($view.Policies[0].Rules[$Index].Conditions | Where-Object { $_ -like '*<orphan id=*' }) |
+            Should -Be @("SIT: $Not<orphan id=sit-gone>", "Label: $Not<orphan id=label-gone>")
     }
 
     It 'propagates a SIT catalogue fetch failure instead of silently recording orphans' {

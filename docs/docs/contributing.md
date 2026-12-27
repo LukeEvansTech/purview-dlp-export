@@ -49,7 +49,7 @@ The test suite covers:
 - `ConvertTo-NormalisedBaseline` (`Normalise.Tests.ps1`, the bulk of the suite) - idempotency, byte-stability, volatile-field stripping, name backfill, sort order, orphan annotation, semantics preservation.
 - `Export-DlpBaselineJson` - file is written, meta sidecar fields are correct, UTF-8 no BOM, the same JSON body on two runs with the same input (the body strings are compared; the meta sidecar differs per run).
 - `ConvertTo-DlpView` - shape, policy sort order, workload/mode mapping, and the plain-English interpretation (confidence, instance counts, actions and orphan rendering from the fixture; scope from a policy built inline in the test).
-- `Get-DlpInventory` (`Inventory.Tests.ps1`) - runs against globally-stubbed, module-scope-mocked Purview cmdlets: one bulk catalogue fetch per catalogue, name resolution, true-orphan handling, and fetch-failure propagation.
+- `Get-DlpInventory` (`Inventory.Tests.ps1`) - runs against globally-stubbed, module-scope-mocked Purview cmdlets: one bulk catalogue fetch per catalogue, name resolution, true-orphan handling (including the `Orphan` flag in the JSON body and the reports), and fetch-failure propagation.
 - `Get-TenantNameFromUpn` (`Tenant.Tests.ps1`) - the `onmicrosoft.com` label is preferred (including a mixed-case suffix and a multi-label domain), with a fallback to the first domain label for vanity domains.
 - `Export-DlpOverviewMarkdown` - file written, table contents, UTF-8 no BOM, byte-stability, snapshot match.
 - `Export-DlpDetailMarkdown` - file written, confidence/instance-count rendering, orphan reference, UTF-8 no BOM, byte-stability, snapshot match.

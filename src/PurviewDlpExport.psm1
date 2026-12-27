@@ -427,33 +427,20 @@ function Add-OrphanAnnotation {
     foreach ($name in ($Rule.PSObject.Properties.Name | Sort-Object)) {
         $value = $Rule.PSObject.Properties[$name].Value
 
-        if ($name -eq 'ContentContainsSensitiveInformation' -and $null -ne $value) {
+        if ($name -in 'ContentContainsSensitiveInformation', 'HasSensitiveInformation' -and $null -ne $value) {
             $value = @($value | ForEach-Object {
                 $raw = [ordered]@{}
                 foreach ($p in ($_.PSObject.Properties.Name | Sort-Object)) {
                     $raw[$p] = $_.PSObject.Properties[$p].Value
                 }
-                $raw['Orphan'] = ($KnownSitIds -notcontains $_.id)
-                # A reference with only a name has no id to resolve, so it cannot be an orphan.
-                if (-not $_.id -and (Get-GuardedProperty -Object $_ -Name 'Name')) { $raw['Orphan'] = $false }
-                $ref = [ordered]@{}
-                foreach ($k in ($raw.Keys | Sort-Object)) { $ref[$k] = $raw[$k] }
-                [PSCustomObject]$ref
-            })
-        }
-        elseif ($name -eq 'HasSensitiveInformation' -and $null -ne $value) {
-            $value = @($value | ForEach-Object {
-                $raw = [ordered]@{}
-                foreach ($p in ($_.PSObject.Properties.Name | Sort-Object)) {
-                    $raw[$p] = $_.PSObject.Properties[$p].Value
+                $isLabel  = $name -eq 'HasSensitiveInformation' -and $_.type -eq 'label'
+                $knownIds = @(if ($isLabel) { $KnownLabelIds } else { $KnownSitIds })
+                $raw['Orphan'] = ($knownIds -notcontains $_.id)
+                # No catalogue can confirm a named reference without an id, or a trainable classifier.
+                if ((Get-GuardedProperty -Object $_ -Name 'Name') -and
+                    (-not $_.id -or (Get-GuardedProperty -Object $_ -Name 'Classifiertype') -eq 'MLModel')) {
+                    $raw['Orphan'] = $false
                 }
-                if ($_.type -eq 'label') {
-                    $raw['Orphan'] = ($KnownLabelIds -notcontains $_.id)
-                } else {
-                    $raw['Orphan'] = ($KnownSitIds -notcontains $_.id)
-                }
-                # A reference with only a name has no id to resolve, so it cannot be an orphan.
-                if (-not $_.id -and (Get-GuardedProperty -Object $_ -Name 'Name')) { $raw['Orphan'] = $false }
                 $ref = [ordered]@{}
                 foreach ($k in ($raw.Keys | Sort-Object)) { $ref[$k] = $raw[$k] }
                 [PSCustomObject]$ref
@@ -484,8 +471,9 @@ function ConvertTo-NormalisedBaseline {
         $Inventory
     )
 
-    $knownSitIds   = @($Inventory.ReferencedSits   | ForEach-Object { $_.Id })
-    $knownLabelIds = @($Inventory.ReferencedLabels | ForEach-Object { $_.Id })
+    # The inventory lists every referenced id; one the catalogue did not resolve has no name.
+    $knownSitIds   = @($Inventory.ReferencedSits   | Where-Object { $_.Name } | ForEach-Object { $_.Id })
+    $knownLabelIds = @($Inventory.ReferencedLabels | Where-Object { $_.Name } | ForEach-Object { $_.Id })
 
     $sitNameById   = @{}
     foreach ($s in $Inventory.ReferencedSits)   { $sitNameById[$s.Id]   = $s.Name }

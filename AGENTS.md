@@ -71,7 +71,7 @@ Re-runs drift unless four things are neutralised, in this order:
 3. **`Compress-EnumCollision`** flattens Purview's `{value:N, Value:"X"}` enum-collision pairs to just `"X"`. Done via a regular expression on serialised JSON, not object walk — real Purview objects are deep enough to blow the call stack.
 4. **`Format-NormalisedKey`** deep-sorts all keys alphabetically using an **iterative DFS with an explicit stack** (recursion overflows on deep structures). Sorting is mandatory because cmdlet key order is non-deterministic across calls.
 
-`Add-OrphanAnnotation` tags SIT/label references whose IDs aren't in the resolved set (`Orphan = true`) so the rendered outputs can flag dangling references (they show as `<orphan id=…>` rather than being dropped).
+`Add-OrphanAnnotation` tags SIT/label references whose IDs did not resolve to a name (`Orphan = true`; the inventory keeps unresolved IDs with `Name = $null`) so the rendered outputs can flag dangling references (they show as `<orphan id=…>` rather than being dropped).
 
 ### Output stability details
 
