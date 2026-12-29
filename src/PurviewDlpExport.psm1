@@ -55,9 +55,10 @@ function ConvertTo-OrderedTree {
         return $o
     }
     elseif ($Node -is [System.Collections.IEnumerable] -and $Node -isnot [string]) {
-        $arr = @()
-        foreach ($item in $Node) { $arr += ,(ConvertTo-OrderedTree -Node $item) }
-        return ,$arr
+        # A list, because += on an array copies every earlier element on PS 5.1.
+        $items = New-Object System.Collections.Generic.List[object]
+        foreach ($item in $Node) { $items.Add((ConvertTo-OrderedTree -Node $item)) }
+        return ,$items.ToArray()
     }
     else {
         return $Node
