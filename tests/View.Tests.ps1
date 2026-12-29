@@ -507,3 +507,55 @@ Describe 'rule actions cover endpoint restrictions and alerts' {
         $joined | Should -Not -Match 'Generate alert'
     }
 }
+
+Describe 'rule grouping' {
+    BeforeAll {
+        function Get-TestRule {
+            param([string] $Name, $Parent, [int] $Priority = 0)
+            [PSCustomObject]@{ Name = $Name; ParentPolicyName = $Parent; Priority = $Priority }
+        }
+    }
+
+    It 'groups by parent name without regard to case and keeps the sort order' {
+        $view = ConvertTo-DlpView -Normalised ([PSCustomObject]@{
+            Policies = @(
+                [PSCustomObject]@{ Name = 'Beta'; Priority = 1 }
+                [PSCustomObject]@{ Name = 'Alpha'; Priority = 0 }
+                [PSCustomObject]@{ Name = 'Empty'; Priority = 2 }
+            )
+            Rules    = @(
+                Get-TestRule -Name 'b2' -Parent 'BETA' -Priority 1
+                Get-TestRule -Name 'a1' -Parent 'alpha'
+                Get-TestRule -Name 'b1' -Parent 'Beta'
+                Get-TestRule -Name 'ghost' -Parent 'Missing'
+                Get-TestRule -Name 'null parent' -Parent $null
+                [PSCustomObject]@{ Name = 'no parent property' }
+            )
+        })
+        $view.Policies.Name | Should -Be @('Alpha', 'Beta', 'Empty')
+        $view.Policies[0].Rules.Name | Should -Be 'a1'
+        $view.Policies[1].Rules.Name | Should -Be @('b1', 'b2')
+        @($view.Policies[2].Rules).Count | Should -Be 0
+        $view.UnattachedRules.Name | Should -Be @('null parent', 'ghost', 'no parent property')
+    }
+
+    It 'treats every rule as unattached when there are no policies' {
+        $view = ConvertTo-DlpView -Normalised ([PSCustomObject]@{
+            Policies = @()
+            Rules    = @(Get-TestRule -Name 'r' -Parent 'P')
+        })
+        @($view.Policies).Count | Should -Be 0
+        $view.UnattachedRules.Name | Should -Be 'r'
+    }
+
+    It 'reads each parent name once per rule' {
+        Mock -ModuleName PurviewDlpRender Get-RuleParentPolicyName { $Rule.ParentPolicyName }
+        $norm = [PSCustomObject]@{
+            Policies = @(1..10 | ForEach-Object { [PSCustomObject]@{ Name = "P$_"; Priority = $_ } })
+            Rules    = @(1..40 | ForEach-Object { Get-TestRule -Name "R$_" -Parent "P$(1 + $_ % 10)" })
+        }
+        $view = ConvertTo-DlpView -Normalised $norm
+        @($view.Policies | ForEach-Object { $_.Rules }).Count | Should -Be 40
+        Should -Invoke -ModuleName PurviewDlpRender Get-RuleParentPolicyName -Times 40 -Exactly
+    }
+}
