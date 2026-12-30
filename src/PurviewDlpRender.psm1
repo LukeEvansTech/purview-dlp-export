@@ -355,10 +355,25 @@ function ConvertTo-DlpView {
     [OutputType([PSCustomObject])]
     param([Parameter(Mandatory)] $Normalised)
 
+    # Group the rules once. The comparer matches names the way -eq does.
+    $rulesByPolicy = New-Object 'System.Collections.Generic.Dictionary[string,System.Collections.Generic.List[object]]' (
+        [System.StringComparer]::InvariantCultureIgnoreCase)
+    foreach ($policy in $Normalised.Policies) {
+        $rulesByPolicy[[string]$policy.Name] = New-Object System.Collections.Generic.List[object]
+    }
+    $unattachedRules = New-Object System.Collections.Generic.List[object]
+    foreach ($rule in $Normalised.Rules) {
+        $parent = Get-RuleParentPolicyName -Rule $rule
+        if ($null -ne $parent -and $rulesByPolicy.ContainsKey([string]$parent)) {
+            $rulesByPolicy[[string]$parent].Add($rule)
+        } else {
+            $unattachedRules.Add($rule)
+        }
+    }
+
     $policies = @($Normalised.Policies | Sort-Object Priority, Name | ForEach-Object {
         $policy = $_
-        $childRules = @($Normalised.Rules |
-            Where-Object { (Get-RuleParentPolicyName -Rule $_) -eq $policy.Name } |
+        $childRules = @($rulesByPolicy[[string]$policy.Name] |
             Sort-Object Priority, Name | ForEach-Object { ConvertTo-RuleView -Rule $_ })
 
         $scope          = Get-PolicyScope -Policy $policy
@@ -378,9 +393,7 @@ function ConvertTo-DlpView {
         }
     })
 
-    $policyNames = @($Normalised.Policies | ForEach-Object { $_.Name })
-    $unattached = @($Normalised.Rules |
-        Where-Object { $policyNames -notcontains (Get-RuleParentPolicyName -Rule $_) } |
+    $unattached = @($unattachedRules |
         Sort-Object ParentPolicyName, Name | ForEach-Object {
             $vm = ConvertTo-RuleView -Rule $_
             $vm | Add-Member -NotePropertyName ParentPolicyName `
