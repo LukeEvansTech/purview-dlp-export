@@ -431,3 +431,31 @@ Describe 'ConvertTo-NormalisedBaseline flattens enum collisions' {
         }
     }
 }
+
+Describe 'ConvertTo-OrderedTree collections' {
+    It 'keeps the array structure of <Json>' -ForEach @(
+        @{ Json = '{"a":[]}' }
+        @{ Json = '{"a":[1]}' }
+        @{ Json = '{"a":[null]}' }
+        @{ Json = '{"a":[[]]}' }
+        @{ Json = '{"a":[[1]]}' }
+        @{ Json = '{"a":[[1,2],[],[[3]]]}' }
+        @{ Json = '{"a":[{"b":[{"c":"x"}]},"text",null,true]}' }
+    ) {
+        InModuleScope PurviewDlpExport -Parameters @{ Json = $Json } {
+            param($Json)
+            $tree = ConvertTo-OrderedTree -Node ($Json | ConvertFrom-Json)
+            ($tree | ConvertTo-Json -Depth 20 -Compress) | Should -BeExactly $Json
+        }
+    }
+
+    It 'keeps every element of a large collection in order' {
+        InModuleScope PurviewDlpExport {
+            $node = [PSCustomObject]@{ items = @(1..5000 | ForEach-Object { [PSCustomObject]@{ n = $_ } }) }
+            $tree = ConvertTo-OrderedTree -Node $node
+            $tree.items.Count | Should -Be 5000
+            $tree.items[0].n | Should -Be 1
+            $tree.items[4999].n | Should -Be 5000
+        }
+    }
+}
